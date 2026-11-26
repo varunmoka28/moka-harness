@@ -97,7 +97,7 @@
     {
       "name": "image-shrinker",
       "source": "./plugins/image-shrinker",
-      "description": "Shrinks big images before Claude reads them. macOS only: needs sips."
+      "description": "Shrinks big images before Claude reads them. Uses sips on macOS or ImageMagick on Linux."
     },
     {
       "name": "input-router",
@@ -232,7 +232,7 @@
     {
       "name": "merge-gate",
       "source": "./plugins/merge-gate",
-      "description": "Refuses a merge Claude runs when the branch touches files outside its declared scope, carries a secret, or fails its tests; stops after three failed rounds. Needs gitleaks."
+      "description": "Refuses a merge Claude runs when the branch touches files outside its declared scope, carries a secret, fails its tests, or has a failed or running CI on gh and glab merges; runs the tests locally when the CI quota ran out; stops after three failed rounds. Needs gitleaks."
     },
     {
       "name": "multi-agent-kit",

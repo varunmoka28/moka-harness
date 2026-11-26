@@ -161,3 +161,66 @@ test('a jpeg stays a jpeg', async ($, on) => {
   const made = seen.ran.find(a => a[1] === '-z')!
   expect(made[made.indexOf('format') + 1]).toBe('jpeg')
 })
+
+// Stands for a Linux box: sips is missing, and only the tools in `have` (magick, identify, convert) exist.
+const linux = (on: On, sizes: Record<string, [number, number]>, have: string[], resizeFails = false) => {
+  const ran: string[][] = []
+  const read: string[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.check', { tool: 'Read' }, () => ({ decision: 'allow' }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const [bin, ...rest] = e.argv
+    if (!have.includes(bin!)) throw new Error(`${bin}: command not found`)
+    const isIdentify = bin === 'identify' || rest[0] === 'identify'
+    if (isIdentify) {
+      const s = sizes[rest[rest.length - 1]!.replace(/\[0\]$/, '')]
+      return { value: s === undefined ? { ...OK, exitCode: 1, stdout: '' } : { ...OK, stdout: `${s[0]} ${s[1]}` } }
+    }
+
+    return { value: { ...OK, exitCode: resizeFails && bin !== 'mkdir' && bin !== 'chmod' && bin !== 'rm' ? 1 : 0, stdout: '' } }
+  })
+  on('tool.call', { tool: 'Read' }, (_, e) => {
+    read.push(e.file_path)
+    return { result: {} } as never
+  })
+
+  return { ran, read }
+}
+
+for (const [name, have, cmd] of [['magick', ['magick', 'mkdir', 'chmod', 'rm'], ['magick']], ['convert', ['identify', 'convert', 'mkdir', 'chmod', 'rm'], ['convert']]] as const) {
+  test(`without sips, ${name} resizes the image and the model is told the scale`, async ($, on) => {
+    const seen = linux(on, { '/p/s.png': [2400, 1500] }, [...have])
+    await $.session.start(START)
+
+    const out = await readImage($, '/p/s.png')
+    expect(seen.read.map(unique)).toEqual(['/tmp/claude-shrunk/_p_s.png.png'])
+    expect(seen.ran).toContainEqual([...cmd, '/p/s.png[0]', '-resize', '1200x750!', seen.read[0]!])
+    expect(out.context.join(' ')).toContain('2.00')
+  })
+}
+
+test('sips is used first when it exists, and ImageMagick is not touched', async ($, on) => {
+  const seen = host(on, { '/p/s.png': [2400, 1500] })
+  await $.session.start(START)
+
+  await readImage($, '/p/s.png')
+  expect(seen.ran.some(a => a[0] === 'magick' || a[0] === 'convert' || a[0] === 'identify')).toBe(false)
+})
+
+test('when ImageMagick fails the original is read', async ($, on) => {
+  const seen = linux(on, { '/p/s.png': [2400, 1500] }, ['magick', 'mkdir', 'chmod', 'rm'], true)
+  await $.session.start(START)
+
+  await readImage($, '/p/s.png')
+  expect(seen.read).toEqual(['/p/s.png'])
+})
+
+test('a file named .full. is read as it is, however large', async ($, on) => {
+  const seen = host(on, { '/p/s.full.png': [2400, 1500] })
+  await $.session.start(START)
+
+  await readImage($, '/p/s.full.png')
+  expect(seen.read).toEqual(['/p/s.full.png'])
+  expect(seen.ran).toEqual([])
+})

@@ -1,6 +1,6 @@
 {
   "name": "unattended",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stops a Claude Code session from asking you questions when nobody is at the keyboard. Type /unattended, or launch with CLAUDE_UNATTENDED=1.",
   "author": {
     "name": "moka-harness"

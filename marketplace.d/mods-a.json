@@ -22,7 +22,7 @@
   {
     "name": "image-shrinker",
     "source": "./plugins/image-shrinker",
-    "description": "Shrinks big images before Claude reads them. macOS only: needs sips."
+    "description": "Shrinks big images before Claude reads them. Uses sips on macOS or ImageMagick on Linux."
   },
   {
     "name": "input-router",

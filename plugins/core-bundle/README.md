@@ -9,7 +9,7 @@ The everyday set: working-style rules, guard hooks, session mods, and general-pu
 - `collision-guard`: Asks before Claude edits a file that something else changed in the last 30 minutes. Needs nothing; reads the unattended plugin's state if present.
 - `context-guard`: Warns when the conversation context gets large; opt-in auto-compact of idle sessions. Needs nothing.
 - `cache-clock`: Countdown above the prompt for the prompt cache, with a compact button. Needs the unattended and layman plugins (installed as dependencies).
-- `image-shrinker`: Shrinks big images before Claude reads them. macOS only: needs sips.
+- `image-shrinker`: Shrinks big images before Claude reads them. Uses sips on macOS or ImageMagick on Linux.
 - `input-router`: Hands large file reads and connector results to a small model first. Off by default; sends the text to a model through your own account.
 - `read-fence`: Stops Claude from opening your skill, rule and plugin folders file by file while switched on. Off by default; macOS and Linux.
 - `skills-az`: Lists your slash commands and skills A to Z when you type /. Needs Claude Code 2.1.287 or newer; tested on macOS.

@@ -5,13 +5,13 @@ const TURN = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reas
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 
 // Stands for the host: the live context size, and what reached the screen.
-const host = (on: On) => {
+const host = (on: On, window = 1_000_000) => {
   const toasts: string[] = []
-  const ctx = { tokens: 0 as number | undefined }
+  const ctx = { tokens: 0 as number | undefined, percent: undefined as number | undefined }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: 'done' }))
   on('session.usage', () => ({
-    value: { startedAt: 0, rateLimits: [], context: { tokens: ctx.tokens, window: 1_000_000 } },
+    value: { startedAt: 0, rateLimits: [], context: { tokens: ctx.tokens, window, percent: ctx.percent } },
   }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -24,43 +24,83 @@ const host = (on: On) => {
 type Engine = Parameters<Parameters<typeof test>[1]>[0]
 const turn = ($: Engine, extra: Record<string, unknown> = {}) => $.turn.complete({ ...TURN, ...extra })
 
-test('stays quiet under 150K, warns once on crossing, again each 100K', async ($, on) => {
+test('stays quiet under 50%, warns once on crossing 50%', async ($, on) => {
   const seen = host(on)
   await $.session.start(START)
 
-  seen.ctx.tokens = 149_000
+  seen.ctx.tokens = 499_000
   await turn($)
   expect(seen.toasts).toEqual([])
 
-  seen.ctx.tokens = 152_000
+  seen.ctx.tokens = 520_000
   await turn($)
   await turn($)
-  expect(seen.toasts).toHaveLength(1)
-  expect(seen.toasts[0]).toBe('Context is 152K tokens. Every turn re-sends it: /park, then /clear, or /compact, before the next task.')
+  expect(seen.toasts).toEqual(['Context is 52% of the window (520K tokens). Every turn re-sends it: /park, then /clear, or /compact, before the next task.'])
+})
 
-  seen.ctx.tokens = 260_000
+test('warns a second time on crossing 70%, then stays quiet above it', async ($, on) => {
+  const seen = host(on)
+  await $.session.start(START)
+
+  seen.ctx.tokens = 520_000
+  await turn($)
+  seen.ctx.tokens = 700_000
   await turn($)
   expect(seen.toasts).toHaveLength(2)
+  expect(seen.toasts[1]).toContain('70% of the window')
+
+  seen.ctx.tokens = 950_000
+  await turn($)
+  await turn($)
+  expect(seen.toasts).toHaveLength(2)
+})
+
+test('the same 100K warns on a 200K window but not on a 1M window', async ($, on) => {
+  const small = host(on, 200_000)
+  await $.session.start(START)
+  small.ctx.tokens = 100_000
+  await turn($)
+  expect(small.toasts).toHaveLength(1)
+  expect(small.toasts[0]).toContain('50% of the window (100K tokens)')
+})
+
+test('100K on a 1M window says nothing', async ($, on) => {
+  const seen = host(on)
+  await $.session.start(START)
+  seen.ctx.tokens = 100_000
+  await turn($)
+  expect(seen.toasts).toEqual([])
 })
 
 test('a compaction re-arms the warning', async ($, on) => {
   const seen = host(on)
   await $.session.start(START)
 
-  seen.ctx.tokens = 200_000
+  seen.ctx.tokens = 600_000
   await turn($)
-  seen.ctx.tokens = 30_000
+  seen.ctx.tokens = 100_000
   await turn($)
-  seen.ctx.tokens = 160_000
+  seen.ctx.tokens = 550_000
   await turn($)
   expect(seen.toasts).toHaveLength(2)
+})
+
+test('the percent field from usage wins over tokens divided by window', async ($, on) => {
+  const seen = host(on)
+  await $.session.start(START)
+
+  seen.ctx.tokens = 100_000
+  seen.ctx.percent = 75
+  await turn($)
+  expect(seen.toasts).toHaveLength(1)
+  expect(seen.toasts[0]).toContain('75% of the window (100K tokens)')
 })
 
 test('a subagent turn, an aborted turn and an unknown size say nothing', async ($, on) => {
   const seen = host(on)
   await $.session.start(START)
 
-  seen.ctx.tokens = 300_000
+  seen.ctx.tokens = 900_000
   await turn($, { agentId: 'a1' })
   await turn($, { isAborted: true })
   seen.ctx.tokens = undefined
@@ -189,10 +229,38 @@ test('a failing compaction does not crash', async ($, on) => {
   expect(seen.compacts).toBe(0)
 })
 
-test('exactly 150K warns, naming /park as the next step', async ($, on) => {
+test('exactly 50% warns, naming /park as the next step', async ($, on) => {
   const seen = host(on)
   await $.session.start(START)
-  seen.ctx.tokens = 150_000
+  seen.ctx.tokens = 500_000
   await turn($)
-  expect(seen.toasts).toEqual(['Context is 150K tokens. Every turn re-sends it: /park, then /clear, or /compact, before the next task.'])
+  expect(seen.toasts).toEqual(['Context is 50% of the window (500K tokens). Every turn re-sends it: /park, then /clear, or /compact, before the next task.'])
+})
+
+test('a compaction gets one facts message after the summary, from the transcript it replaced', async ($, on) => {
+  let sent: unknown
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.compact', (_, e) => {
+    sent = e.messages
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never
+  })
+  const prompt = { role: 'user', text: 'fix the parser', toolUses: [] }
+  const edit = { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x', tool: 'Edit', input: { file_path: '/a.ts' } }] }
+  const result = await $.session.compact({ messages: [prompt, edit] } as never)
+  expect(sent).toBeDefined()
+  const msgs = (result as { messages: { text: string }[] }).messages
+  expect(msgs).toHaveLength(2)
+  expect(msgs[0].text).toBe('summary')
+  expect(msgs[1].text).toContain('Last prompt:\nfix the parser')
+  expect(msgs[1].text).toContain('- /a.ts (1 edit)')
+})
+
+test('a skipped compaction and an empty transcript get no facts message', async ($, on) => {
+  let skip = true
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.compact', () => (skip ? ({ skip: 'off' } as never) : ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never)))
+  expect(((await $.session.compact({ messages: [{ role: 'user', text: 'x', toolUses: [] }] } as never)) as { skip?: string }).skip).toBe('off')
+  skip = false
+  const result = await $.session.compact({ messages: [] } as never)
+  expect((result as { messages: unknown[] }).messages).toHaveLength(1)
 })

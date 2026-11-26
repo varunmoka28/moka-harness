@@ -1,6 +1,6 @@
 # image-shrinker
 
-A Claude Code mod that shrinks big image files before Claude opens them, and tells Claude how much it shrank them. It only affects image files Claude opens with its Read tool. Screenshots that a browser tool hands straight to Claude are not changed.
+A Claude Code mod that shrinks big image files before Claude opens them, and tells Claude how much it shrank them. It only affects image files Claude opens with its Read tool. Screenshots that a browser tool hands straight to Claude are not changed, and neither is anything from a tool whose name has `computer`, `cua` or `browser_batch` in it, because those tools click by the pixels of the image they return.
 
 ## What it does
 
@@ -24,11 +24,12 @@ There are no commands. It works on its own whenever Claude reads an image file (
 - Images up to 1200 pixels wide, 1568 pixels tall and about 1.15 million pixels in total are read as they are. Those are the sizes Claude's image reader takes without shrinking again itself, so the number Claude is told stays correct.
 - Larger images are read from a smaller copy, and Claude is told the original size, the new size and the number to multiply by to get back to the original image's pixels.
 - heic and heif photos are always converted to png, because Claude cannot show them otherwise.
+- A file whose name contains `.full.` (for example `shot.full.png`) is always read as it is. To get full size, copy the file to such a name and read the copy.
 - To skip this mod for one image, tell Claude: "read the original image at full size" (it does this by reading with `offset: 1`). Claude may still shrink very large images itself.
 
 ## What it needs
 
-macOS only. The mod runs `sips`, a tool that ships with macOS, plus `mkdir`, `chmod` and `rm`. On Linux and Windows it does nothing: Claude reads your images as usual, with no errors. Needs Claude Code 2.1.287 or newer with mods enabled. No key.
+To resize it uses `sips` (ships with macOS) if there is one, otherwise ImageMagick (`magick`, or `identify` and `convert`), plus `mkdir`, `chmod` and `rm`. On Linux, install ImageMagick yourself, for example `sudo apt install imagemagick`. With none of these, and on Windows, it does nothing: Claude reads your images as usual, with no errors. Needs Claude Code 2.1.287 or newer with mods enabled. No key.
 
 ## Hook events it uses
 
@@ -52,7 +53,7 @@ You can delete `/tmp/claude-shrunk` at any time.
 
 ## Known limits
 
-- macOS only (see What it needs).
+- Needs `sips` or ImageMagick (see What it needs).
 - svg and pdf files are not shrunk.
 - If the resize fails for any reason, Claude reads the original.
 - The mod respects your permission settings. It shrinks an image only when your settings let Claude read both the original file and the smaller copy in `/tmp/claude-shrunk` without asking you. If either would be blocked or would ask you first, the mod steps aside and Claude reads the original in the usual way, so you keep your protection but get no saving.
@@ -60,4 +61,4 @@ You can delete `/tmp/claude-shrunk` at any time.
 
 ## License
 
-MIT
+MIT. Copyright (c) 2026 Varun Moka; the ImageMagick fallback, the `.full.` marker and the screen-control skip are adapted from image-diet in [sergical/claude-plugins](https://github.com/sergical/claude-plugins), MIT, copyright (c) 2026 Sergiy Dybskiy. See `LICENSE`.

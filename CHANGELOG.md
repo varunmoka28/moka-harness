@@ -2,6 +2,14 @@
 
 Every change to a pinned commit of a third-party entry gets a line here naming the entry.
 
+## v0.11.0 (2026-11-26)
+
+- `cache-clock` 0.2.0: the countdown reads the real cache lifetime (1 hour or 5 minutes) from the session transcript and says measured; CACHE_CLOCK_TTL_MINUTES is now only the fallback before a measurement. Adapted from cache-clock by Ray Amjad (MIT).
+- `context-guard` 0.4.0: warns at 50% and 70% of the session's window instead of at 150K tokens, and adds a no-model facts message (last prompt, earlier prompts, files edited, open todos, last failed command) after each compaction.
+- `image-shrinker` 0.4.0: works on Linux with ImageMagick when sips is missing; skips files named ".full." and tools that click by image pixels (computer, cua, browser_batch). Adapted from image-diet by Sergiy Dybskiy (MIT).
+- `merge-gate` 0.2.0: checks CI before `gh pr merge` and `glab mr merge`; refuses a failed or running CI; when GitLab says the CI quota ran out, or `branch.<name>.ci-skip` is true, the test command runs locally instead. GitHub gives no sign that minutes ran out, so on GitHub use `ci-skip`.
+- `unattended` 0.2.0: a reply that ends in a plain-text question such as "Shall I push the branch?" gets a short note telling Claude to choose the safest option itself and carry on; code fences and quotes are ignored. Adapted from ask-guard by Stephan Schreiber (MIT).
+
 ## v0.10.0 (2026-11-26)
 
 - `disabled-index` 0.1.0: new in core. At session start it indexes the skills inside the plugins switched off in `settings.json`; on each prompt it prints at most two lines naming a disabled skill whose name matches the prompt, with the path of its `SKILL.md`. Plain word overlap, no model calls, nothing sent off the machine.

@@ -23,7 +23,7 @@ The bundle also carries these MCP servers, started when the bundle is enabled:
 | `collision-guard` | Asks before Claude edits a file that something else changed in the last 30 minutes. Needs nothing; reads the unattended plugin's state if present. |  | no always-on text found in its hooks |
 | `context-guard` | Warns when the conversation context gets large; opt-in auto-compact of idle sessions. Needs nothing. |  | no always-on text found in its hooks |
 | `cache-clock` | Countdown above the prompt for the prompt cache, with a compact button. Needs the unattended and layman plugins (installed as dependencies). |  | no always-on text found in its hooks |
-| `image-shrinker` | Shrinks big images before Claude reads them. macOS only: needs sips. | macOS only | no always-on text found in its hooks |
+| `image-shrinker` | Shrinks big images before Claude reads them. Uses sips on macOS or ImageMagick on Linux. | sips or ImageMagick | no always-on text found in its hooks |
 | `input-router` | Hands large file reads and connector results to a small model first. Off by default; sends the text to a model through your own account. | Nothing; off by default | no always-on text found in its hooks |
 | `read-fence` | Stops Claude from opening your skill, rule and plugin folders file by file while switched on. Off by default; macOS and Linux. | Nothing; off by default | no always-on text found in its hooks |
 | `skills-az` | Lists your slash commands and skills A to Z when you type /. Needs Claude Code 2.1.287 or newer; tested on macOS. |  | no always-on text found in its hooks |

@@ -4,7 +4,7 @@ Refuses a merge Claude runs when the branch touches files outside its declared s
 
 ## What it does
 
-When Claude runs `git merge <branch>` or `gh pr merge [<n>]` through the Bash tool, and the branch has a scope declared in git config (`branch.<name>.scope`), the mod checks three things in order. Every file the branch changes against the base must sit inside the scope. gitleaks must find no secret in the branch's commits. The test command, if you set one, must pass in the branch's worktree. The first failure refuses the merge and says why. Each gated attempt adds one line to a ledger.
+When Claude runs `git merge <branch>`, `gh pr merge [<n>]` or `glab mr merge [<n>]` (also `glab mr accept`) through the Bash tool, and the branch has a scope declared in git config (`branch.<name>.scope`), the mod checks three things in order. Every file the branch changes against the base must sit inside the scope. gitleaks must find no secret in the branch's commits. The test command, if you set one, must pass in the branch's worktree. For `gh` and `glab` merges the CI result is checked as well, after the secret scan and before the tests (see CI below). The first failure refuses the merge and says why. Each gated attempt adds one line to a ledger.
 
 After three failed rounds on one branch (three different heads), the next merge is refused without running the checks. The message tells Claude to stop and hand the branch to the orchestrator or to you.
 
@@ -12,9 +12,28 @@ A branch with no declared scope runs untouched, with a note on the result: `merg
 
 Limits, plainly. The tests run on the branch as it is, not on the merged result. Only merges that Claude runs through Bash are seen; a merge you run in your own terminal is not. It does not gate `git push`, and `git pull` merges too and is not gated. It is a text check on the command line, not a sandbox: a merge hidden inside `bash -c`, `$( )`, a script or another tool can get past it. With no test command set, the result says `tests: not run`, never "passed".
 
+## CI before a gh or glab merge
+
+CI is checked for every `gh pr merge` and `glab mr merge`, also on a branch with no declared scope (that case runs the CI check only, with no ledger line).
+
+| CI state | Result |
+|---|---|
+| All checks passed (or none reported) | merge runs |
+| A check ran and failed | refused, names the failed checks, counts as a failed round |
+| Checks still running | refused with "CI still running, try again in a few minutes"; not a failed round, nothing in the ledger |
+| Checks never started because the CI quota ran out | the `testCommand` runs locally; if it passes the merge runs with the note "CI skipped (quota), local tests passed"; with no `testCommand` it is refused and says so |
+
+How quota is told apart. GitLab: the pipeline failed and every failed job has `failure_reason` `ci_quota_exceeded`, which GitLab's job API reports. A mix of that and any other reason counts as a real failure. GitHub: no documented field says a run never started for lack of minutes, and `gh pr checks` shows it as a plain failure, so it is not guessed. Set an override on the branch instead:
+
+```
+git -C <repo> config branch.<branch>.ci-skip true
+```
+
+With `ci-skip true`, a failed or running CI on that branch is treated as skipped, on GitHub or GitLab, and the local `testCommand` must pass. It also covers a CI that really failed, so set it only when you know the quota is the cause, and unset it afterwards (`git config --unset branch.<branch>.ci-skip`).
+
 ## What it needs
 
-Claude Code with plugin mods support, `git` and `gitleaks` (`brew install gitleaks`, 8.19 or newer for `gitleaks git`). When gitleaks is missing, a gated merge is refused and the refusal says so. `gh` is needed only for `gh pr merge`. One option, `testCommand`, left empty by default.
+Claude Code with plugin mods support, `git` and `gitleaks` (`brew install gitleaks`, 8.19 or newer for `gitleaks git`). When gitleaks is missing, a gated merge is refused and the refusal says so. `gh` is needed only for `gh pr merge`, and `glab` only for `glab mr merge`. One option, `testCommand`, left empty by default.
 
 ## Hook events it uses
 
@@ -26,7 +45,7 @@ It deletes nothing of yours. It can stop one merge command: the Bash call is ref
 
 ## What it sends off the machine
 
-Nothing of its own. No model calls. `git` and `gitleaks` run locally. For `gh pr merge` it runs `gh pr view`, which asks GitHub for the pull request's branch names, as gh does. Your test command runs as you and does whatever it does.
+Nothing of its own. No model calls. `git` and `gitleaks` run locally. For `gh pr merge` it runs `gh pr view` and `gh pr checks`, which ask GitHub for the branch names and the check results, as gh does. For `glab mr merge` it runs `glab mr view` and, when the pipeline failed, `glab api` for its jobs, which ask GitLab. Your test command runs as you and does whatever it does.
 
 ## Install
 

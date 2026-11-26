@@ -2,11 +2,23 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Last } from '../types'
+import { ttlFromRows } from './ttl'
 
 // How long the prompt cache stays warm after the last request: an hour on a
-// subscription, five minutes on API billing or in usage overage. Set CACHE_CLOCK_TTL_MINUTES to change it.
+// subscription, five minutes on API billing or in usage overage.
 const DEFAULT_TTL_MINUTES = 60
+// The lifetime the session's own transcript showed. It wins over CACHE_CLOCK_TTL_MINUTES, which is
+// only the fallback before a measurement exists (the brief for this upgrade says so; do not swap the order).
+let measured: number | null = null
+// The transcript is only read from its last rows: a long one is past what $.fs.read takes.
+// shortcut: needs `tail`, so on Windows nothing is measured and the fallback stays, until someone needs it.
+const TAIL_ROWS = 300
+const measure = async ($: EngineInterface, path: string) => {
+  const { exitCode, stdout } = await $.process.run(['tail', '-n', String(TAIL_ROWS), path])
+  if (exitCode === 0) measured = ttlFromRows(stdout) ?? measured
+}
 const ttlMinutes = async ($: EngineInterface) => {
+  if (measured !== null) return measured
   const minutes = Number(await $.env.get('CACHE_CLOCK_TTL_MINUTES'))
 
   return Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_TTL_MINUTES
@@ -49,6 +61,13 @@ export const register: Register = on => {
 
     return next(e)
   })
+
+  // The transcript path is on the hook input only; a failed read must never block the session
+  on('classic.Stop', async ($, e, next) => {
+    await measure($, e.transcript_path).catch(() => undefined)
+
+    return next(e)
+  }).catch(($, e, next) => (next.called ? undefined : next(e)))
 
   on('turn.start', (_, e, next) => {
     isRunning = true
@@ -131,6 +150,7 @@ export const register: Register = on => {
               <Text dimColor>{'■'.repeat(CELLS - filled)}</Text>
             </Box>
             <Text color={color}>{note}</Text>
+            <Text dimColor>{measured === null ? 'assumed' : 'measured'} {ttl} min</Text>
           </Box>
           <Button
             key="compact"

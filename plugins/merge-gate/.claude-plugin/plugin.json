@@ -1,6 +1,6 @@
 {
   "name": "merge-gate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Refuses a merge Claude runs when the branch touches files outside its declared scope, carries a secret, or fails its tests; stops after three failed rounds.",
   "author": {
     "name": "moka-harness"

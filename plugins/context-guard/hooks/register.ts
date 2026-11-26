@@ -1,20 +1,29 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
+import { buildFacts } from './facts'
 
-// Every request re-sends the whole context, so past this size each further turn is expensive.
+// The idle auto-compact floor is deliberately absolute (not a percent) and unchanged.
 const FIRST = 150_000
-const STEP = 100_000
+// Warn by percent of the window, because a 200K and a 1M window need different lines.
+const WARN_AT = 50
+const WARN_AGAIN_AT = 70
 // With CONTEXT_GUARD_AUTO_COMPACT=1, a tab idle this long with a big context compacts itself, well
 // inside the cache's ~1 hour life: compacting after the cache has gone cold would rewrite the whole
 // context at the write rate.
 const IDLE_MS = 10 * 60_000
 
-// The last band warned about: 0 below FIRST, then one per STEP above it.
+// The last band warned about: 0 below 50%, 1 from 50%, 2 from 70%.
 let warned = 0
 let timer: Timer | undefined
 // A headless run (claude -p, a hook's helper session) must neither warn nor arm.
 let isInteractive = false
 
-const band = (tokens: number) => (tokens < FIRST ? 0 : 1 + Math.floor((tokens - FIRST) / STEP))
+type Context = { tokens?: number; window: number; percent?: number }
+const percentOf = (c: Context) => c.percent ?? ((c.tokens ?? 0) / c.window) * 100
+const band = (c: Context) => {
+  const p = percentOf(c)
+
+  return p >= WARN_AGAIN_AT ? 2 : p >= WARN_AT ? 1 : 0
+}
 const k = (n: number) => `${Math.round(n / 1000)}K`
 
 const stop = () => {
@@ -47,15 +56,28 @@ export const register: Register = on => {
     isInteractive = e.isInteractive
     try {
       if (isInteractive) {
-        const { tokens } = (await $.session.usage()).context
-        if (tokens !== undefined) {
-          warned = band(tokens)
-          await arm($, tokens)
+        const { context } = await $.session.usage()
+        if (context.tokens !== undefined) {
+          warned = band(context)
+          await arm($, context.tokens)
         }
       }
     } catch {}
 
     return next(e)
+  })
+
+  // After a real compaction of the main conversation, add one message of copied facts (no model call).
+  // Not on 'precompute' (a draft that may never be used) and not for a subagent's own transcript.
+  on('session.compact', async (_, e, next) => {
+    const done = await next(e)
+    if (done.skip !== undefined || e.trigger === 'precompute' || e.agentId !== undefined) return done
+    try {
+      const facts = buildFacts(e.messages)
+      if (facts) return { ...done, messages: [...done.messages, { role: 'user' as const, text: facts, toolUses: [] }] }
+    } catch {}
+
+    return done
   })
 
   on('session.end', (_, e, next) => {
@@ -80,11 +102,12 @@ export const register: Register = on => {
     // The main loop only: a subagent's window is not the session's.
     try {
       if (isInteractive && e.agentId === undefined && !e.isAborted) {
-        const { tokens } = (await $.session.usage()).context
+        const { context } = await $.session.usage()
+        const { tokens } = context
         if (tokens !== undefined) {
-          const now = band(tokens)
+          const now = band(context)
           if (now > warned) {
-            $.ui.toast(`Context is ${k(tokens)} tokens. Every turn re-sends it: /park, then /clear, or /compact, before the next task.`, {
+            $.ui.toast(`Context is ${Math.round(percentOf(context))}% of the window (${k(tokens)} tokens). Every turn re-sends it: /park, then /clear, or /compact, before the next task.`, {
               timeoutMs: 15_000,
             })
           }

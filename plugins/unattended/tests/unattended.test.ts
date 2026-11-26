@@ -193,3 +193,71 @@ test('/unattended flips route mode off', async ($, on) => {
   expect(seen.held.get('unattended.route')).toBe(false)
   expect((await $.tool.call(QUESTION)).deny).toContain('Pick the most sensible option yourself')
 })
+
+const TURN = { answer: 'Shall I push the branch?', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
+
+// Stands for the engine: records the prompts the plugin submits.
+const prompts = (on: On) => {
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.complete', () => ({ text: 'done' }))
+
+  return sent
+}
+const tick = () => new Promise(r => setTimeout(r, 0))
+
+test('a reply ending in a plain-text question gets one nudge when on', async ($, on) => {
+  host(on)
+  const sent = prompts(on)
+  await $.session.start(START)
+  await run($, 'on')
+
+  await $.turn.complete(TURN)
+  await tick()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('Choose the safest reasonable option')
+})
+
+test('the question nudge stays silent when off, for a subagent, and inside a code fence', async ($, on) => {
+  host(on)
+  const sent = prompts(on)
+  await $.session.start(START)
+
+  await $.turn.complete(TURN)
+  await run($, 'on')
+  await $.turn.complete({ ...TURN, agentId: 'sub-1' })
+  await $.turn.complete({ ...TURN, answer: '```\nShall I push the branch?\n```' })
+  await tick()
+  expect(sent).toEqual([])
+})
+
+test('the turn after a nudge is skipped, then a later question is caught again', async ($, on) => {
+  host(on)
+  const sent = prompts(on)
+  await $.session.start(START)
+  await run($, 'on')
+
+  await $.turn.complete(TURN)
+  await $.turn.complete(TURN)
+  await tick()
+  expect(sent).toHaveLength(1)
+
+  await $.turn.complete(TURN)
+  await tick()
+  expect(sent).toHaveLength(2)
+})
+
+test('a question Claude was asked to write is not nudged', async ($, on) => {
+  host(on)
+  const sent = prompts(on)
+  await $.session.start(START)
+  await run($, 'on')
+
+  await $.prompt.submit({ text: 'write me a question for the survey' })
+  await $.turn.complete({ ...TURN, answer: 'Shall I push the branch?' })
+  await tick()
+  expect(sent).toEqual(['write me a question for the survey'])
+})

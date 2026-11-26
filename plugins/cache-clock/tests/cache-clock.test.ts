@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { ttlFromRows } from '../hooks/ttl'
 
 // Stands for the host's session state: a map the plugin reads and writes through.
 const state = (on: On, held = new Map<string, unknown>()) => {
@@ -223,5 +224,34 @@ test('a zero, negative or non-numeric CACHE_CLOCK_TTL_MINUTES falls back to 60',
   await $.turn.complete(TURN)
   const band = await $.ui.mount(BAND)
   expect((await band.find(MINUTES))?.text).toBe('cheap for 60 min')
+  await band.unmount()
+})
+const row = (cc: object, extra: object = {}) => JSON.stringify({ type: 'assistant', message: { usage: { cache_creation: cc } }, ...extra })
+test('ttlFromRows reads the newest main-thread cache write and skips subagent and read-only rows', () => {
+  expect(ttlFromRows('')).toBe(null)
+  expect(ttlFromRows(row({ ephemeral_1h_input_tokens: 10, ephemeral_5m_input_tokens: 0 }))).toBe(60)
+  expect(ttlFromRows(row({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 10 }))).toBe(5)
+  // a subagent's 5m write after the main 1h write must not win
+  expect(ttlFromRows([row({ ephemeral_1h_input_tokens: 10 }), row({ ephemeral_5m_input_tokens: 10 }, { isSidechain: true })].join('\n'))).toBe(60)
+  // a pure read says nothing, so look further back; a broken line is skipped
+  expect(ttlFromRows([row({ ephemeral_5m_input_tokens: 10 }), row({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 }), '{"cache_creation" broken'].join('\n'))).toBe(5)
+})
+// Last: the measured lifetime lives in module state, so it must not leak into the fallback tests above
+test('a measured 5 minute cache beats CACHE_CLOCK_TTL_MINUTES and the band says measured', async ($, on) => {
+  mock.env(on, { CACHE_CLOCK_TTL_MINUTES: '60' })
+  mock.clock(on, { now: 1_000_000 })
+  on('classic.Stop', () => ({}))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: row({ ephemeral_5m_input_tokens: 99 }), stderr: '' } }))
+  on('turn.complete', () => ({ text: 'done' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 160_000, window: 1_000_000 }, rateLimits: [] } }))
+  on('ui.render', ($, e) => $.ui.resolve(e).Text({ children: '' }))
+  await $.turn.complete(TURN)
+  let band = await $.ui.mount(BAND)
+  expect((await band.find({ text: /^assumed 60 min$/ }))?.text).toBe('assumed 60 min')
+  await band.unmount()
+  await $.classic.Stop({ session_id: 's', transcript_path: '/t.jsonl', cwd: '/', hook_event_name: 'Stop', stop_hook_active: false })
+  band = await $.ui.mount(BAND)
+  expect((await band.find(MINUTES))?.text).toBe('cheap for 5 min')
+  expect((await band.find({ text: /^measured 5 min$/ }))?.text).toBe('measured 5 min')
   await band.unmount()
 })

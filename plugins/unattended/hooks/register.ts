@@ -1,6 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
+import { proseAsk } from './ask'
+
 // on is read by other plugins (cache-clock, collision-guard): true in both modes, since nobody is at the keyboard either way.
 const on = atom({ plugin: 'unattended', key: 'on' } as const, false)
 const route = atom({ plugin: 'unattended', key: 'route' } as const, false)
@@ -19,6 +21,12 @@ const routed = (path: string) =>
 const NO_PLAN_MODE =
   'Unattended mode is on: plan mode ends in an approval prompt nobody will answer. Write the plan in your reply instead and go straight on to doing it.'
 
+const NUDGE =
+  'Unattended mode is on: nobody is at the keyboard to answer your question. Choose the safest reasonable option yourself, say which one you chose and why, and carry on.'
+
+// A prompt that asks Claude to write a question: the question in the reply is the deliverable, not a stop.
+const WRITE_QUESTION = /\b(write|draft|phrase|word|compose|suggest|come up with)\b[^.\n]*\bquestions?\b/i
+
 type Question = { question: string; options?: readonly { label: string }[] }
 
 const entry = (questions: readonly Question[]) =>
@@ -26,6 +34,9 @@ const entry = (questions: readonly Question[]) =>
   questions.map(q => `QUESTION: ${q.question} Options: ${(q.options ?? []).map(o => o.label).join(' | ')}\n`).join('')
 
 export const register: Register = hook => {
+  let justNudged = false
+  let lastPrompt = ''
+
   hook('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'unattended',
@@ -92,5 +103,30 @@ export const register: Register = hook => {
   hook('tool.call', { tool: 'EnterPlanMode' }, async ($, e, next) => {
     const isOn = await read($, on).catch(() => false)
     return isOn ? { deny: NO_PLAN_MODE } : next(e)
+  })
+
+  hook('prompt.submit', async ($, e, next) => {
+    if (e.text !== NUDGE) lastPrompt = e.text
+    return next(e)
+  })
+
+  hook('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    // The main loop only: a subagent's question goes to its parent, not to the person.
+    if (e.agentId !== undefined || e.reason !== 'answer') return result
+    if (!(await read($, on).catch(() => false))) return result
+
+    // Once per chain: the turn the nudge started cannot start another, so an unanswerable reply cannot loop.
+    if (justNudged) {
+      justNudged = false
+      return result
+    }
+    // A question Claude was asked to write is the deliverable, not a stop.
+    if (WRITE_QUESTION.test(lastPrompt)) return result
+    if (proseAsk(e.answer) === null) return result
+
+    justNudged = true
+    void Promise.resolve($.prompt.submit({ text: NUDGE })).catch(() => {})
+    return result
   })
 }

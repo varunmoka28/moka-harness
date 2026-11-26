@@ -6,9 +6,10 @@ const MAX_ROUNDS = 3
 // Options of git merge and gh pr merge that take a value as the next word.
 const GIT_VALUE_FLAGS = new Set(['-m', '-s', '-X', '--strategy', '--message'])
 const GH_VALUE_FLAGS = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo'])
+const GLAB_VALUE_FLAGS = new Set(['-m', '--message', '--squash-message', '-R', '--repo', '--sha'])
 
-type Part = { kind: 'git'; dir: string | null; ref: string } | { kind: 'gh'; dir: string | null; pr: string | undefined } | { kind: 'refuse'; why: string }
-type Row = { time: string; repo: string; branch: string; head: string; round: number; scope: string; secrets: string; tests: string; ok: boolean }
+type Part = { kind: 'git'; dir: string | null; ref: string } | { kind: 'gh' | 'glab'; dir: string | null; pr: string | undefined } | { kind: 'refuse'; why: string }
+type Row = { time: string; repo: string; branch: string; head: string; round: number; scope: string; secrets: string; ci?: string; tests: string; ok: boolean }
 type Verdict = { deny?: string; note?: string }
 
 const DONT = ' Do not retry the merge with another command or work around the gate.'
@@ -76,18 +77,20 @@ function parseMerges(command: string): Part[] {
       if (words[i] === 'merge') rest = words.slice(i + 1)
     } else if (words[0] === 'gh' && words[1] === 'pr' && words[2] === 'merge') {
       rest = words.slice(3)
+    } else if (words[0] === 'glab' && words[1] === 'mr' && (words[2] === 'merge' || words[2] === 'accept')) {
+      rest = words.slice(3)
     }
     if (rest === undefined) continue
 
     const isGit = words[0] === 'git'
-    const names = positional(rest, isGit ? GIT_VALUE_FLAGS : GH_VALUE_FLAGS)
+    const names = positional(rest, isGit ? GIT_VALUE_FLAGS : words[0] === 'glab' ? GLAB_VALUE_FLAGS : GH_VALUE_FLAGS)
     // git merge --abort, --continue, --quit and a bare git merge name no branch: not gated
     if (isGit && names.length === 0) continue
     if (lost || badDir) parts.push({ kind: 'refuse', why: 'the gate cannot tell which folder this merge runs in.' })
     else if (names.some(n => UNREADABLE.test(n))) parts.push({ kind: 'refuse', why: 'the gate cannot read which branch this merge names.' })
     else if (names.length > 1) parts.push({ kind: 'refuse', why: 'merge-gate checks one branch per merge.' })
     else if (isGit) parts.push({ kind: 'git', dir: where, ref: names[0] ?? '' })
-    else parts.push({ kind: 'gh', dir: where, pr: names[0] })
+    else parts.push({ kind: words[0] === 'glab' ? 'glab' : 'gh', dir: where, pr: names[0] })
   }
 
   return parts
@@ -168,13 +171,71 @@ async function runTests($: EngineInterface, dir: string, name: string, ref: stri
   }
 }
 
+type Ci = { state: 'pass' | 'fail' | 'pending' | 'quota' | 'none'; detail: string }
+type Mr = { source_branch: string; target_branch: string; head_pipeline?: { id: number; status: string } | null; pipeline?: { id: number; status: string } | null }
+
+const names = (list: string[]) => list.slice(0, 10).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '')
+
+// Reads the CI result of the pull or merge request. Anything it cannot read throws, which refuses the merge.
+async function ciState($: EngineInterface, part: { kind: 'gh' | 'glab'; pr: string | undefined }, dir: string, branch: string, mr: Mr | undefined): Promise<Ci> {
+  let ci: Ci
+  if (part.kind === 'gh') {
+    const run = await $.process.run(['gh', 'pr', 'checks', ...(part.pr === undefined ? [] : [part.pr]), '--json', 'name,bucket'], { cwd: dir })
+    // gh exits 8 while checks run and 1 when one failed; the JSON is on stdout either way
+    if (run.stdout.trim() === '' && /no checks reported/i.test(run.stderr)) return { state: 'none', detail: 'no CI checks reported' }
+    if (run.stdout.trim() === '') throw new Error('gh pr checks: ' + (run.stderr.trim() || 'exit ' + run.exitCode))
+    const checks = JSON.parse(run.stdout) as { name: string; bucket: string }[]
+    const bad = checks.filter(c => c.bucket === 'fail' || c.bucket === 'cancel').map(c => c.name)
+    if (checks.length === 0) ci = { state: 'none', detail: 'no CI checks reported' }
+    else if (bad.length > 0) ci = { state: 'fail', detail: 'these checks failed: ' + names(bad) }
+    else if (checks.some(c => c.bucket === 'pending')) ci = { state: 'pending', detail: 'CI still running' }
+    else ci = { state: 'pass', detail: 'all checks passed' }
+  } else {
+    const pipe = mr?.head_pipeline ?? mr?.pipeline
+    if (!pipe) return { state: 'none', detail: 'no pipeline on the merge request' }
+    if (pipe.status === 'success' || pipe.status === 'skipped') ci = { state: 'pass', detail: 'pipeline ' + pipe.status }
+    else if (pipe.status === 'failed' || pipe.status === 'canceled') {
+      const run = await $.process.run(['glab', 'api', 'projects/:id/pipelines/' + pipe.id + '/jobs?per_page=100'], { cwd: dir })
+      if (run.exitCode !== 0) throw new Error('glab api: ' + (run.stderr.trim() || 'exit ' + run.exitCode))
+      const bad = (JSON.parse(run.stdout) as { name: string; status: string; allow_failure?: boolean; failure_reason?: string }[]).filter(j => j.status === 'failed' && !j.allow_failure)
+      // Quota only when every failed job says so: GitLab marks them failure_reason ci_quota_exceeded. A mix of reasons is a real failure.
+      if (pipe.status === 'failed' && bad.length > 0 && bad.every(j => j.failure_reason === 'ci_quota_exceeded')) ci = { state: 'quota', detail: 'the CI quota ran out' }
+      else ci = { state: 'fail', detail: 'pipeline ' + pipe.status + (bad.length > 0 ? ', failed jobs: ' + names(bad.map(j => j.name)) : '') }
+    } else ci = { state: 'pending', detail: 'CI still running' }
+  }
+
+  // GitHub gives no reliable sign that checks never started for lack of minutes, so the person says so per branch.
+  if (ci.state === 'fail' || ci.state === 'pending') {
+    const skip = await $.process.run(['git', '-C', dir, 'config', '--get', 'branch.' + branch + '.ci-skip'])
+    if (skip.exitCode === 0 && skip.stdout.trim() === 'true') return { state: 'quota', detail: 'branch.' + branch + '.ci-skip is true' }
+  }
+
+  return ci
+}
+
+/** pass, none: go on. quota: go on only if there is a test command to run in place of CI. fail, pending: refuse. */
+function ciVerdict(ci: Ci, testCommand: string): { deny?: string; skipped?: boolean } {
+  if (ci.state === 'pending') return { deny: 'CI still running, try again in a few minutes.' }
+  if (ci.state === 'fail') return { deny: 'CI failed: ' + ci.detail + '.' }
+  if (ci.state === 'quota') return testCommand === '' ? { deny: 'CI did not run (' + ci.detail + ') and no test command is set, so nothing checked this branch. Set the testCommand option.' } : { skipped: true }
+
+  return {}
+}
+
 async function gate($: EngineInterface, part: Exclude<Part, { kind: 'refuse' }>, testCommand: string): Promise<Verdict> {
   const dir = await folder($, part.dir)
   let ref: string
   let base: string
+  let mr: Mr | undefined
   if (part.kind === 'git') {
     ref = part.ref
     base = 'HEAD'
+  } else if (part.kind === 'glab') {
+    const view = await $.process.run(['glab', 'mr', 'view', ...(part.pr === undefined ? [] : [part.pr]), '--output', 'json'], { cwd: dir })
+    if (view.exitCode !== 0) return { deny: refusal('glab could not read the merge request (' + view.stderr.trim() + ').') }
+    mr = JSON.parse(view.stdout) as Mr
+    ref = mr.source_branch
+    base = 'origin/' + mr.target_branch
   } else {
     const view = await $.process.run(['gh', 'pr', 'view', ...(part.pr === undefined ? [] : [part.pr]), '--json', 'headRefName,baseRefName'], { cwd: dir })
     if (view.exitCode !== 0) return { deny: refusal('gh could not read the pull request (' + view.stderr.trim() + ').') }
@@ -188,7 +249,20 @@ async function gate($: EngineInterface, part: Exclude<Part, { kind: 'refuse' }>,
   const found = await $.process.run(['git', '-C', dir, 'config', '--get', 'branch.' + name + '.scope'])
   if (found.exitCode > 1) throw new Error('git config: ' + (found.stderr.trim() || 'exit ' + found.exitCode))
   const scope = found.stdout.trim()
-  if (found.exitCode === 1 || scope === '') return { note: 'merge-gate: no scope declared for ' + name + ', not gated.' }
+  const ci = part.kind === 'git' ? undefined : await ciState($, part, dir, name, mr)
+  if (found.exitCode === 1 || scope === '') {
+    const unscoped = 'merge-gate: no scope declared for ' + name + ', not gated.'
+    if (ci === undefined) return { note: unscoped }
+    // CI does not depend on a scope, so a pull or merge request is still checked for it
+    const v = ciVerdict(ci, testCommand)
+    if (v.deny !== undefined) return { deny: ci.state === 'pending' ? 'merge-gate refused this merge: ' + v.deny : refusal(v.deny) }
+    if (v.skipped) {
+      const tail = await runTests($, dir, name, ref, testCommand)
+      if (tail !== undefined) return { deny: refusal('CI skipped (' + ci.detail + ') and the local test command failed:\n' + tail) }
+    }
+
+    return { note: unscoped + ' CI: ' + (v.skipped ? 'CI skipped (quota), local tests passed' : ci.detail) + '.' }
+  }
 
   // 2. The cap on failed rounds: each distinct head that failed is one round
   const repo = await git($, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
@@ -233,6 +307,19 @@ async function gate($: EngineInterface, part: Exclude<Part, { kind: 'refuse' }>,
     }
   }
 
+  let skipped = false
+  if (check === '' && ci !== undefined) {
+    row.ci = ci.state === 'quota' ? 'skipped' : ci.state
+    const v = ciVerdict(ci, testCommand)
+    // A merge that waits on running CI is not a failed round: no ledger line, so waiting never uses up the three rounds
+    if (v.deny !== undefined && ci.state === 'pending') return { deny: 'merge-gate refused this merge: ' + v.deny }
+    if (v.deny !== undefined) {
+      check = 'ci'
+      detail = v.deny
+    }
+    skipped = v.skipped === true
+  }
+
   if (check === '') {
     if (testCommand === '') {
       row.tests = 'not run'
@@ -249,7 +336,7 @@ async function gate($: EngineInterface, part: Exclude<Part, { kind: 'refuse' }>,
   row.ok = check === ''
   await addLedger($, row)
   if (row.ok) {
-    return { note: 'merge-gate: ' + name + ' passed (scope, secrets, tests: ' + (row.tests === 'pass' ? 'pass' : 'not run (no testCommand set)') + '), round ' + round + '.' }
+    return { note: 'merge-gate: ' + name + ' passed (scope, secrets, tests: ' + (row.tests === 'pass' ? 'pass' : 'not run (no testCommand set)') + '), round ' + round + '.' + (skipped ? ' CI skipped (quota), local tests passed.' : '') }
   }
 
   return { deny: refusal(name + ' failed the ' + check + ' check: ' + detail + '\nRound ' + round + ' of ' + MAX_ROUNDS + '.' + (round === MAX_ROUNDS ? ' The next attempt will be refused outright.' : '')) }

@@ -20,6 +20,10 @@ type World = {
   ledgerBroken?: boolean // the ledger exists but cannot be read
   gitFails?: boolean // git cannot start
   badRef?: boolean // git does not know the branch
+  checks?: { name: string; bucket: string }[] | 'none' // gh pr checks; default: one passing check
+  mr?: { head: string; base: string; pipeline: { id: number; status: string } | null } // glab mr view
+  jobs?: { name: string; status: string; failure_reason?: string; allow_failure?: boolean }[] // glab api pipeline jobs
+  ciSkip?: Record<string, string> // branch -> branch.<name>.ci-skip
 }
 
 const out = (exitCode: number, stdout = '', stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -51,10 +55,26 @@ const host = (on: On, w: World = {}) => {
       return w.leaks === 'found' ? out(1, 'Finding: key=REDACTED\nFile: b.env') : out(0)
     }
     if (argv[0] === 'sh') return out(w.testExit ?? 0, w.testOut ?? 'tests ok')
+    if (argv[0] === 'gh' && argv[2] === 'checks') {
+      if (w.checks === 'none') return out(1, '', "no checks reported on the 't1' branch")
+      const checks = w.checks ?? [{ name: 'ci', bucket: 'pass' }]
+
+      return out(checks.some(c => c.bucket === 'fail') ? 1 : checks.some(c => c.bucket === 'pending') ? 8 : 0, JSON.stringify(checks))
+    }
+    if (argv[0] === 'glab') {
+      if (argv[1] === 'api') return out(0, JSON.stringify(w.jobs ?? []))
+
+      return w.mr === undefined ? out(1, '', '404 Not Found') : out(0, JSON.stringify({ source_branch: w.mr.head, target_branch: w.mr.base, head_pipeline: w.mr.pipeline }))
+    }
     if (argv[0] === 'gh') return w.pr === undefined || 'error' in w.pr ? out(1, '', w.pr?.error ?? 'no pull requests found') : out(0, JSON.stringify({ headRefName: w.pr.head, baseRefName: w.pr.base }))
     // git -C <dir> <sub> ...
     const sub = argv.slice(3)
     if (w.gitFails && sub[0] === 'config') throw new Error('spawn git EACCES')
+    if (sub[0] === 'config' && sub[2]!.endsWith('.ci-skip')) {
+      const skip = w.ciSkip?.[sub[2]!.replace(/^branch\./, '').replace(/\.ci-skip$/, '')]
+
+      return skip === undefined ? out(1) : out(0, skip + '\n')
+    }
     if (sub[0] === 'config') {
       const scope = w.scope?.[sub[2]!.replace(/^branch\./, '').replace(/\.scope$/, '')]
 
@@ -342,4 +362,151 @@ test('AC11: a branch git does not know refuses the merge with git\'s own words',
   expect(res.deny).toContain('unknown revision')
   expect(h.merged).toEqual([])
   expect(h.ledgerText()).toBe('')
+})
+
+// ---- CI before a gh or glab merge ------------------------------------------------
+
+const GLAB_MR = { head: 't1', base: 'main', pipeline: { id: 9, status: 'failed' } }
+const QUOTA_JOBS = [{ name: 'build', status: 'failed', failure_reason: 'ci_quota_exceeded' }, { name: 'test', status: 'failed', failure_reason: 'ci_quota_exceeded' }]
+const PR = { scope: { t1: 'a/' }, files: ['a/x'], pr: { head: 't1', base: 'main' } }
+
+test('CI: all gh checks passed, the merge runs', async ($, on) => {
+  const h = host(on, PR)
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toBeUndefined()
+  expect(h.state.runs.find(r => r.argv[2] === 'checks')!.argv).toEqual(['gh', 'pr', 'checks', '7', '--json', 'name,bucket'])
+  expect(h.merged).toEqual(['gh pr merge 7'])
+})
+
+test('CI: a gh check that ran and failed refuses, names the check, and counts as a round', async ($, on) => {
+  const h = host(on, { ...PR, checks: [{ name: 'unit', bucket: 'fail' }, { name: 'lint', bucket: 'pass' }] })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toContain('failed the ci check')
+  expect(res.deny).toContain('unit')
+  expect(h.ran('sh')).toBe(false)
+  expect(h.merged).toEqual([])
+  expect(h.ledger()[0]!.ok).toBe(false)
+})
+
+test('CI: gh checks still running refuse with the wait message and write no ledger line', TESTS, async ($, on) => {
+  const h = host(on, { ...PR, checks: [{ name: 'unit', bucket: 'pending' }] })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toContain('CI still running, try again in a few minutes')
+  expect(h.ledgerText()).toBe('')
+  expect(h.ran('sh')).toBe(false)
+  expect(h.merged).toEqual([])
+})
+
+test('CI: a gh failure is not told apart from quota, so it refuses', TESTS, async ($, on) => {
+  const h = host(on, { ...PR, checks: [{ name: 'unit', bucket: 'fail' }] })
+  expect((await merge($, 'gh pr merge 7')).deny).toContain('failed the ci check')
+  expect(h.ran('sh')).toBe(false)
+})
+
+test('CI: branch.<name>.ci-skip true lets local tests stand in for gh checks that never ran', TESTS, async ($, on) => {
+  const h = host(on, { ...PR, checks: [{ name: 'unit', bucket: 'fail' }], ciSkip: { t1: 'true' } })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toBeUndefined()
+  expect(h.ran('sh')).toBe(true)
+  expect(notes(res)).toContain('CI skipped (quota), local tests passed')
+  expect(h.ledger()[0]!.ci).toBe('skipped')
+})
+
+test('CI: ci-skip with no test command refuses and says so', async ($, on) => {
+  host(on, { ...PR, checks: [{ name: 'unit', bucket: 'fail' }], ciSkip: { t1: 'true' } })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toContain('no test command is set')
+})
+
+test('CI: ci-skip with failing local tests refuses', TESTS, async ($, on) => {
+  const h = host(on, { ...PR, checks: [{ name: 'unit', bucket: 'fail' }], ciSkip: { t1: 'true' }, testExit: 1, testOut: 'boom' })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toContain('failed the tests check')
+  expect(h.merged).toEqual([])
+})
+
+test('CI: a pull request with no checks is not blocked', async ($, on) => {
+  host(on, { ...PR, checks: 'none' })
+  expect((await merge($, 'gh pr merge 7')).deny).toBeUndefined()
+})
+
+test('CI: an unscoped pull request is still checked for CI', async ($, on) => {
+  const h = host(on, { pr: { head: 't1', base: 'main' }, checks: [{ name: 'unit', bucket: 'fail' }] })
+  expect((await merge($, 'gh pr merge 7')).deny).toContain('CI failed')
+  expect(h.ledgerText()).toBe('')
+  expect(h.merged).toEqual([])
+})
+
+test('CI: an unscoped quota-skipped pull request runs the local tests', TESTS, async ($, on) => {
+  const h = host(on, { pr: { head: 't1', base: 'main' }, checks: [{ name: 'unit', bucket: 'fail' }], ciSkip: { t1: 'true' } })
+  const res = await merge($, 'gh pr merge 7')
+  expect(res.deny).toBeUndefined()
+  expect(h.ran('sh')).toBe(true)
+  expect(notes(res)).toContain('CI skipped (quota), local tests passed')
+})
+
+test('glab mr merge is gated like gh pr merge: success merges', async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: { ...GLAB_MR, pipeline: { id: 9, status: 'success' } } })
+  const res = await merge($, 'glab mr merge 7 --squash -m "msg" --yes')
+  expect(res.deny).toBeUndefined()
+  expect(h.state.runs[0]!.argv).toEqual(['glab', 'mr', 'view', '7', '--output', 'json'])
+  expect(h.merged).toHaveLength(1)
+})
+
+test('glab mr accept and a merge naming two requests', async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: { ...GLAB_MR, pipeline: { id: 9, status: 'success' } } })
+  expect((await merge($, 'glab mr accept 7')).deny).toBeUndefined()
+  expect((await merge($, 'glab mr merge 7 8')).deny).toContain('one branch per merge')
+  expect(h.merged).toHaveLength(1)
+})
+
+test('glab: a pipeline that failed on a real job refuses, even with a test command', TESTS, async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: GLAB_MR, jobs: [{ name: 'unit', status: 'failed', failure_reason: 'script_failure' }] })
+  const res = await merge($, 'glab mr merge 7')
+  expect(res.deny).toContain('failed the ci check')
+  expect(res.deny).toContain('unit')
+  expect(h.ran('sh')).toBe(false)
+})
+
+test('glab: a mix of quota and real failures is a real failure', TESTS, async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: GLAB_MR, jobs: [...QUOTA_JOBS, { name: 'unit', status: 'failed', failure_reason: 'script_failure' }] })
+  expect((await merge($, 'glab mr merge 7')).deny).toContain('failed the ci check')
+  expect(h.ran('sh')).toBe(false)
+})
+
+test('glab: every failed job quota-blocked runs the local tests and says CI was skipped', TESTS, async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: GLAB_MR, jobs: QUOTA_JOBS })
+  const res = await merge($, 'glab mr merge 7')
+  expect(res.deny).toBeUndefined()
+  expect(h.ran('sh')).toBe(true)
+  expect(notes(res)).toContain('CI skipped (quota), local tests passed')
+})
+
+test('glab: quota-blocked with failing local tests refuses', TESTS, async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: GLAB_MR, jobs: QUOTA_JOBS, testExit: 1 })
+  expect((await merge($, 'glab mr merge 7')).deny).toContain('failed the tests check')
+  expect(h.merged).toEqual([])
+})
+
+test('glab: quota-blocked with no test command refuses and says so', async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: GLAB_MR, jobs: QUOTA_JOBS })
+  expect((await merge($, 'glab mr merge 7')).deny).toContain('no test command is set')
+  expect(h.merged).toEqual([])
+})
+
+test('glab: a running pipeline refuses with the wait message and no ledger line', async ($, on) => {
+  const h = host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: { ...GLAB_MR, pipeline: { id: 9, status: 'running' } } })
+  expect((await merge($, 'glab mr merge 7')).deny).toContain('CI still running, try again in a few minutes')
+  expect(h.ledgerText()).toBe('')
+})
+
+test('glab: no pipeline on the request is not blocked; a failing glab view refuses', async ($, on) => {
+  host(on, { scope: { t1: 'a/' }, files: ['a/x'], mr: { ...GLAB_MR, pipeline: null } })
+  expect((await merge($, 'glab mr merge 7')).deny).toBeUndefined()
+})
+
+test('glab: an unreadable merge request refuses', async ($, on) => {
+  const h = host(on, {})
+  expect((await merge($, 'glab mr merge 7')).deny).toContain('glab could not read the merge request')
+  expect(h.merged).toEqual([])
 })

@@ -33,7 +33,7 @@ One bordered card per turn. Top row: the question, then the tag for how it was a
 | Answer path | `$.model.fork` as before. If it does not answer, `$.model.complete` on `haiku` with the side thread as the only context. The turn records `via: 'fork' \| 'haiku'`. |
 | Copy | `$.process.run(['pbcopy'], { stdin })`. The header shows `Copied` until the next render that clears it. |
 | Draft | `$.prompt.fill({ text, mode: 'append' })`, so what is already typed in the main prompt stays. |
-| Send | `$.prompt.submit({ text })`; the engine runs it when the main session is idle. |
+| Send | `$.prompt.submit({ text })`, called from a timer; the engine runs it when the main session is idle. While a main turn runs the pane says it is queued, then says when it lands (v4.9). |
 | Pane commands | `/copy`, `/draft`, `/send` act on the last answer; with `all` they act on the whole thread as `Q: … / A: …` text. `/new` saves the thread and starts an empty one. `/history` shows a `Select` of saved threads; a pick loads it. |
 | History | `$.store` key `threads`: `{ id, started, title, turns }[]`, newest first, at most 30. The current thread is written after each answer. `title` is the first question, cut to 60 characters. |
 | Kept | `@agent` calls, `/model`, `/clear`, `/close`, the wrapped draft inside the input border. |
@@ -124,3 +124,10 @@ One small file per feature, run with `claude plugin test`:
 
 - The first quick ask is labelled WRD? and still sends What are you doing?.
 - A /clear main button sits between Clear and Close. It runs the main session's /clear through $.command.run, queued until the session is idle. The side thread stays; Clear still empties only the side thread.
+
+## v4.9 (0.4.9): Send says when it is queued (2026-12-07)
+
+- The engine runs a mod's prompt only once the main session is idle. Live probe 2026-12-07 (Claude Code 2.1.337, Haiku): a submit on an idle main entered in under a second; one made during a running main turn showed as "Prompt from the ... plugin" and entered when the turn ended, 46 s later. The pane used to say Sent to the main chat in both cases.
+- Send made while a main turn runs now answers Queued. The main chat is busy, so this runs when its turn ends., and the pane flashes Landed in the main chat. when the prompt enters. A refusal (a hook's drop) or a failed submit is flashed with its reason.
+- The submit is made from `$.clock.after(0)`. A submit called inside a `command.run` hook is refused by the engine, because it would wait on the turn that hook holds, so `/side send` typed in the main prompt never reached the main chat. Checked live after the change: `/side send` reached the main chat twice.
+- Send still waits for the running turn. A send that cuts in would need `$.turn.abort`; not built. A session cannot message itself with `$.session.send` (refused: no live session has that id).

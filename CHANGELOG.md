@@ -2,6 +2,24 @@
 
 Every change to a pinned commit of a third-party entry gets a line here naming the entry.
 
+## v0.11.4 (2026-12-07)
+
+First GitHub release since v0.11.0, so it also carries the changes listed under v0.11.1 to v0.11.3.
+
+- `park` 0.3.1: a made-up folder path in one test no longer trips the leak scan; the plugin behaves the same.
+
+## v0.11.3 (2026-12-07)
+
+- `side-chat` 0.4.9: Send made while the main chat is busy now says it is queued and flashes when it lands, instead of saying Sent at once; a refused or failed send shows its reason. `/side send` typed in the main prompt now reaches the main chat (the send is made from a timer, since the engine refuses one made inside a command).
+
+## v0.11.2 (2026-11-26)
+
+- `park` 0.3.1: no persona gate; `/park`, `/unpark` and `/save` register in every interactive session. Test data uses neutral names and paths.
+
+## v0.11.1 (2026-11-26)
+
+- `park` 0.3.0: one code base for the public and installed copies; adds `/save` (a session note stored in the Claude memory folder, Vestige and ByteRover, whichever exist); the note folder is `.dispatch` when the repo has one, else `.park`; the Kanzo step appears only when Kanzo is connected; herdr tab safety checks (no false "closed", never closes its own tab, keeps a tab whose other agent is working again).
+
 ## v0.11.0 (2026-11-26)
 
 - `cache-clock` 0.2.0: the countdown reads the real cache lifetime (1 hour or 5 minutes) from the session transcript and says measured; CACHE_CLOCK_TTL_MINUTES is now only the fallback before a measurement. Adapted from cache-clock by Ray Amjad (MIT).

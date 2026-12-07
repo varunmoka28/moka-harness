@@ -1,7 +1,7 @@
 {
   "name": "park",
-  "version": "0.1.2",
-  "description": "Save this Claude Code session and write a note for the next one. If you use herdr, /park also asks your other agent tabs to save, and can close them. /unpark picks the note up.",
+  "version": "0.3.1",
+  "description": "Save this Claude Code session and write a note for the next one. /save stores a session note in your Claude memory folder, vestige and ByteRover, whichever you have. If you use herdr, /park also asks your other agent tabs to save, and can close them. /unpark picks the note up.",
   "author": {
     "name": "moka-harness"
   },

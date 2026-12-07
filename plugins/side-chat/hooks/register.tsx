@@ -42,6 +42,8 @@ const MODELS = ['default', 'haiku', 'sonnet', 'opus']
 const TRANSCRIPT_CHARS = 60000
 // Index of the main loop's latest request in the running turn (main only, counted from 0; a subagent's steps must not touch it), undefined when idle.
 let mainStep: number | undefined
+// True from the main loop's turn.start to its turn.complete; a Send made then waits for the turn to end.
+let mainRunning = false
 
 // Set from the instructions setting when the mod loads.
 let custom = ''
@@ -270,8 +272,16 @@ async function act($: EngineInterface, how: How, text: string) {
     const r = await $.prompt.fill({ text, mode: 'append' })
     return r.isFilled ? 'Added to the main prompt.' : 'The main prompt is not available right now.'
   }
-  void $.prompt.submit({ text })
-  return 'Sent to the main chat.'
+  // The engine runs a plugin's prompt only once the main chat is idle, so a Send made mid-turn waits there.
+  // Submitted from a timer: the engine refuses a submit made inside a command.run hook (/side send), which would wait on the turn that hook holds.
+  const queued = mainRunning
+  $.clock.after(0, () =>
+    void $.prompt.submit({ text }).then(
+      r => (r.drop !== undefined ? flash($, `The main chat refused it: ${r.drop}`) : queued ? flash($, 'Landed in the main chat.') : undefined),
+      (err: unknown) => flash($, `Send failed: ${err instanceof Error ? err.message : String(err)}`),
+    ),
+  )
+  return queued ? 'Queued. The main chat is busy, so this runs when its turn ends.' : 'Sent to the main chat.'
 }
 
 // Fork: a background fork of the main conversation takes the question and answer on, with full tools.
@@ -405,7 +415,10 @@ export const register: Register = (on, options) => {
   // Hand a started side-chat agent its answer; every hook sees a subagent's turn, so pass the event on.
   on('turn.start', async ($, e, next) => {
     if (e.agentId) await remember($, e.agentId)
-    if (!e.agentId) mainStep = undefined
+    if (!e.agentId) {
+      mainStep = undefined
+      mainRunning = true
+    }
     return next(e)
   })
 
@@ -441,7 +454,10 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) await remember($, e.agentId)
-    if (!e.agentId) mainStep = undefined
+    if (!e.agentId) {
+      mainStep = undefined
+      mainRunning = false
+    }
     if (e.agentId && (started.has(e.agentId) || starting > 0)) {
       // Any ending counts, so the pane never hangs on an agent that failed or was aborted.
       const answer = e.reason === 'answer' ? e.answer : ''

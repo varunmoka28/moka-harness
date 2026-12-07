@@ -53,6 +53,7 @@ test('an unforkable session is answered by haiku, tagged, and drawn as markdown'
 
 test('Copy pipes the answer to pbcopy, Draft fills and Send submits the main prompt', async ($, on) => {
   const toasts = base(on)
+  const clock = mock.clock(on)
   let copied = ''
   let filled = ''
   let sent = ''
@@ -74,6 +75,7 @@ test('Copy pipes the answer to pbcopy, Draft fills and Send submits the main pro
   await m.press({ key: 'copy-0' })
   await m.press({ key: 'draft-0' })
   await m.press({ key: 'send-0' })
+  await clock.advance(1)
   await settle()
   expect(copied).toBe('Use **pnpm**.')
   expect(filled).toBe('Use **pnpm**.')
@@ -331,4 +333,38 @@ test('Stop while the fallback reads the transcript starts no haiku call', async 
   await settle()
   expect(completes).toBe(0)
   expect(await m.find({ key: 'answer-last' })).toBeUndefined()
+})
+
+test('/side send while a main turn runs is submitted from a timer, says it is queued, then says when it lands', async ($, on) => {
+  const toasts = base(on)
+  const clock = mock.clock(on)
+  on('turn.start', async (_t: any, e: any) => ({ turnId: e.turnId }) as never)
+  on('turn.complete', async () => ({ text: '' }) as never)
+  let land = () => {}
+  on('prompt.submit', (_t: any, e: any) => new Promise(done => (land = () => done({ text: e.text, origin: { kind: 'plugin', name: 'side-chat' } }))) as never)
+  await $.command.run({ command: 'btw', args: 'q' } as never)
+  await settle()
+  await $.turn.start({ text: 'main work', turnId: 'm-busy' } as never)
+  await $.command.run({ command: 'side', args: 'send' } as never)
+  expect(toasts.at(-1)).toBe('Queued. The main chat is busy, so this runs when its turn ends.')
+  const m = await mount($)
+  expect(await m.find({ type: 'Text', text: /Landed in the main chat/ })).toBeUndefined()
+  await clock.advance(1)
+  land()
+  await settle()
+  expect(await m.find({ type: 'Text', text: /Landed in the main chat/ })).toBeDefined()
+  await $.turn.complete({ turnId: 'm-busy', reason: 'answer', answer: '', durationMs: 1, isAborted: false } as never)
+})
+
+test('a Send the main chat refuses shows the reason instead of Sent', async ($, on) => {
+  base(on)
+  const clock = mock.clock(on)
+  on('prompt.submit', async () => ({ drop: 'blocked by a hook' }) as never)
+  await $.command.run({ command: 'btw', args: 'q' } as never)
+  await settle()
+  const m = await mount($)
+  await m.press({ key: 'send-0' })
+  await clock.advance(1)
+  await settle()
+  expect(await m.find({ type: 'Text', text: /The main chat refused it: blocked by a hook/ })).toBeDefined()
 })

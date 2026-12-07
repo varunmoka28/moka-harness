@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { FACTS_HEADING, editedFiles, factsBlock, lastPrompts, parkPrompt, seedLine } from './note'
+import { FACTS_HEADING, type Layout, editedFiles, factsBlock, lastPrompts, layout, parkPrompt, seedLine } from './note'
+import { type Plan, memoryDirFor, savePrompt } from './save'
 
 type Agent = {
   pane_id: string
@@ -19,16 +20,15 @@ const SAVE_WAIT_MS = 540_000
 // A note older than this is not offered at session start.
 const FRESH_DAYS = 3
 
-// Where the next-session notes go, relative to the project folder.
-const NOTE_DIR = '.park'
-
 // Where a "Clear and continue" answer waits for the new chat, and how long it stays valid.
 const SEED_KEY = 'park.seed'
 const SEED_FRESH_MS = 120_000
 const SEED_TRIES = 6
 
-const SAVE =
-  'Save your work now. Finish or write down anything unsaved: what was done, what was not checked, dead ends, and anything a later session needs. Ask nothing, do not commit or push, then stop.'
+const CLAUDE_SAVE =
+  '/save take the recommended bundle automatically, ask nothing, skip every version-control step'
+const CODEX_SAVE =
+  'Save your work now. Write or update your handoff file inside this worktree, ending with a "Save" section: what was done, what was not checked, dead ends, and anything a later session needs. Copy your check scripts (scripts only, no data) into .dispatch/codex-scripts/<task>/. Then stop.'
 
 // The tabs of the last /park, by pane. A reload empties it; /park close then asks for a new /park.
 let tabs = new Map<string, Tab>()
@@ -44,7 +44,6 @@ const label = (a: Agent) => (a.name ?? a.terminal_title_stripped ?? a.pane_id).s
 const lines = (list: Iterable<Tab>) =>
   [...list].map(t => `${t.outcome.padEnd(7)} ${t.agent.agent.padEnd(7)} ${label(t.agent)}`).join('\n')
 
-// Without herdr (no session, or no pane id to tell this tab apart) there are no other tabs to act on.
 async function herdr($: EngineInterface, args: readonly string[], timeoutMs?: number) {
   const session = await $.env.get('HERDR_SESSION')
   if (session === undefined || (await $.env.get('HERDR_PANE_ID')) === undefined) return undefined
@@ -52,7 +51,6 @@ async function herdr($: EngineInterface, args: readonly string[], timeoutMs?: nu
   return $.process.run(['herdr', '--session', session, ...args], timeoutMs === undefined ? undefined : { timeoutMs })
 }
 
-// undefined means the list could not be read (no herdr, or herdr failed); [] means there are no other tabs.
 async function others($: EngineInterface): Promise<Agent[] | undefined> {
   const ran = await herdr($, ['agent', 'list'])
   if (ran === undefined || ran.exitCode !== 0) return undefined
@@ -63,28 +61,67 @@ async function others($: EngineInterface): Promise<Agent[] | undefined> {
   return agents.filter(a => a.pane_id !== self)
 }
 
+// A .dispatch folder marks a project that already keeps MOKA notes there; any other project gets .park.
+async function where($: EngineInterface): Promise<Layout> {
+  const cwd = await $.session.cwd()
+  try {
+    await $.fs.list(`${cwd}/.dispatch`)
+
+    return layout(true)
+  } catch {
+    return layout(false)
+  }
+}
+
+// A mod may not know whether kanzo is connected until it asks the tool list.
+async function hasKanzo($: EngineInterface) {
+  try {
+    return (await $.tool.list()).some(t => t.name.startsWith('mcp__kanzo__'))
+  } catch {
+    return false
+  }
+}
+
 // A command hook may not submit a prompt itself (it holds the turn the prompt would wait on),
 // so the prompt goes out from a timer just after the hook has answered.
 function later($: EngineInterface, text: string) {
   $.clock.after(250, () => void $.prompt.submit({ text, asUser: true }))
 }
 
+// A layer that cannot be found is left out of the plan and named as skipped, never an error.
+async function layers($: EngineInterface, dir: string): Promise<Plan> {
+  const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${await $.env.get('HOME')}/.claude`
+  const memoryDir = memoryDirFor(await $.session.cwd(), configDir)
+  const has = async (cmd: string) => {
+    try {
+      return (await $.process.run(['which', cmd])).exitCode === 0
+    } catch {
+      return false
+    }
+  }
+  const found = await $.fs.list(memoryDir).then(() => true, () => false)
+
+  return { dir, memoryDir: found ? memoryDir : undefined, vestige: await has('vestige'), brv: await has('brv') }
+}
+
 // The park request goes out once the tabs have settled; remember which notes exist before the model writes one.
 async function sendPark($: EngineInterface, tabList: string) {
+  const lay = await where($)
   try {
     const cwd = await $.session.cwd()
-    awaiting = new Map((await $.fs.list(`${cwd}/${NOTE_DIR}`)).map(f => [f.name, f.mtimeMs]))
+    awaiting = new Map((await $.fs.list(`${cwd}/${lay.dir}`)).map(f => [f.name, f.mtimeMs]))
   } catch {
     awaiting = new Map()
   }
-  later($, parkPrompt(NOTE_DIR, tabList))
+  later($, parkPrompt(lay, tabList, { kanzo: await hasKanzo($), saveStep: savePrompt(await layers($, lay.dir)) }))
 }
 
 // The note the park turn wrote: new, or changed since the request went out.
 async function writtenNote($: EngineInterface, before: Map<string, number>): Promise<string | undefined> {
   const cwd = await $.session.cwd()
-  const fresh = (await $.fs.list(`${cwd}/${NOTE_DIR}`))
-    .filter(f => /^park-.*\.md$/.test(f.name) && before.get(f.name) !== f.mtimeMs)
+  const lay = await where($)
+  const fresh = (await $.fs.list(`${cwd}/${lay.dir}`))
+    .filter(f => lay.pattern.test(f.name) && before.get(f.name) !== f.mtimeMs)
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
 
   return fresh[0]?.name
@@ -93,9 +130,8 @@ async function writtenNote($: EngineInterface, before: Map<string, number>): Pro
 // Adds what the code can read for itself. Appends only; a part that fails is left out.
 async function addFacts($: EngineInterface, path: string) {
   const parts: Parameters<typeof factsBlock>[0] = {}
-  let messages: Awaited<ReturnType<EngineInterface['session']['messages']>> = []
   try {
-    messages = await $.session.messages()
+    const messages = await $.session.messages()
     parts.files = editedFiles(messages)
     parts.prompts = lastPrompts(messages, 5)
   } catch {}
@@ -111,13 +147,14 @@ async function addFacts($: EngineInterface, path: string) {
 
 // After the park turn: add the facts, then ask once whether to continue in a fresh chat.
 async function finishPark($: EngineInterface, before: Map<string, number>) {
+  const { dir } = await where($)
   const note = await writtenNote($, before)
-  if (note === undefined) return $.ui.toast(`No new note appeared in ${NOTE_DIR}. Staying here.`, { timeoutMs: 15_000 })
+  if (note === undefined) return $.ui.toast(`No new note appeared in ${dir}. Staying here.`, { timeoutMs: 15_000 })
   const cwd = await $.session.cwd()
   try {
-    await addFacts($, `${cwd}/${NOTE_DIR}/${note}`)
+    await addFacts($, `${cwd}/${dir}/${note}`)
   } catch {
-    return $.ui.toast(`Could not add the facts to ${NOTE_DIR}/${note}. Staying here.`, { timeoutMs: 15_000 })
+    return $.ui.toast(`Could not add the facts to ${dir}/${note}. Staying here.`, { timeoutMs: 15_000 })
   }
 
   let answer = 'Stay here'
@@ -127,7 +164,7 @@ async function finishPark($: EngineInterface, before: Map<string, number>) {
   if (answer !== 'Clear and continue') return
 
   try {
-    await $.store.set(SEED_KEY, { note, at: await $.clock.now() })
+    await $.store.set(SEED_KEY, { note, dir, at: await $.clock.now() })
     await $.command.run({ command: 'clear' })
   } catch {
     await $.store.delete(SEED_KEY).catch(() => {})
@@ -140,11 +177,11 @@ async function finishPark($: EngineInterface, before: Map<string, number>) {
 function seed($: EngineInterface, triesLeft = SEED_TRIES) {
   $.clock.after(500, () => {
     void (async () => {
-      const held = (await $.store.get(SEED_KEY)) as { note?: string; at?: number } | undefined
-      if (held?.note === undefined) return
+      const held = (await $.store.get(SEED_KEY)) as { note?: string; dir?: string; at?: number } | undefined
+      if (held?.note === undefined || held.dir === undefined) return
       if ((await $.clock.now()) - (held.at ?? 0) > SEED_FRESH_MS) return void (await $.store.delete(SEED_KEY))
       try {
-        await $.prompt.submit({ text: seedLine(NOTE_DIR, held.note), asUser: true })
+        await $.prompt.submit({ text: seedLine(held.dir, held.note), asUser: true })
         await $.store.delete(SEED_KEY)
       } catch {
         if (triesLeft > 1) seed($, triesLeft - 1)
@@ -158,13 +195,14 @@ function show($: EngineInterface) {
   $.ui.status(tabs.size === 0 ? undefined : `park: ${[...tabs.values()].map(t => `${label(t.agent)} ${t.outcome}`).join(', ')}`)
 }
 
-// Known limit: "saved" means the tab took the save prompt and went quiet. The pane is not read to
+// ponytail: "saved" means the tab took the save prompt and went quiet. The pane is not read to
 // confirm the save itself; add a `herdr agent read` check if a false "saved" ever shows up.
 async function save($: EngineInterface, tab: Tab) {
+  const text = tab.agent.agent === 'codex' ? CODEX_SAVE : CLAUDE_SAVE
   try {
     const ran = await herdr(
       $,
-      ['agent', 'prompt', tab.agent.pane_id, SAVE, '--wait', '--timeout', String(SAVE_WAIT_MS)],
+      ['agent', 'prompt', tab.agent.pane_id, text, '--wait', '--timeout', String(SAVE_WAIT_MS)],
       SAVE_WAIT_MS + 30_000,
     )
     const status = ran?.exitCode === 0 ? /"agent_status":"(\w+)"/.exec(ran.stdout)?.[1] : undefined
@@ -181,7 +219,7 @@ async function close($: EngineInterface) {
   // A saved tab that was given new work since is no longer safe to close.
   const current = await others($)
   if (current === undefined) return { text: 'Not closing. Could not read the tab list from herdr.' }
-  // Any agent working in a tab keeps that tab open, including one that started after /park.
+  // Match by tab: an agent that started in a parked tab after /park has a new pane id.
   const workingTabs = new Set(current.filter(a => a.agent_status === 'working').map(a => a.tab_id))
   const open = all.filter(t => t.outcome !== 'saved' || workingTabs.has(t.agent.tab_id))
   if (open.length > 0) return { text: `Not closing. These tabs are not saved, or are working again:\n${lines(open)}` }
@@ -191,9 +229,9 @@ async function close($: EngineInterface) {
   const failed = new Set<string>()
   for (const id of ids) {
     const ran = await herdr($, ['tab', 'close', id])
+    // A failed close stays in `tabs`, so /park close can be run again.
     if (ran?.exitCode !== 0) failed.add(id)
   }
-  // Tabs that did not close stay listed, so /park close can be run again.
   tabs = new Map([...tabs].filter(([, t]) => failed.has(t.agent.tab_id)))
   show($)
   const closed = ids.size - failed.size
@@ -202,23 +240,23 @@ async function close($: EngineInterface) {
   return { text: failed.size === 0 ? text : `${text} Could not close ${failed.size}; run /park close again.` }
 }
 
-// The newest note in this project's .park folder, no older than `days`.
-async function newestNote($: EngineInterface, days: number): Promise<string | undefined> {
+// The newest note in this project's note folder, no older than `days`.
+async function newestNote($: EngineInterface, lay: Layout, days: number): Promise<string | undefined> {
   const cwd = await $.session.cwd()
   try {
     const ran = await $.process.run([
-      'find', `${cwd}/${NOTE_DIR}`, '-maxdepth', '1', '-name', 'park-*.md', '-mtime', `-${days}`, '-exec', 'ls', '-t', '{}', '+',
+      'find', `${cwd}/${lay.dir}`, '-maxdepth', '1', '-name', lay.glob, '-mtime', `-${days}`, '-exec', 'ls', '-t', '{}', '+',
     ])
 
     return ran.exitCode === 0 ? ran.stdout.split('\n')[0]?.split('/').pop() || undefined : undefined
   } catch {
-    // no `find` on this machine (Windows): there is simply no note to offer
     return undefined
   }
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // No persona gate: the commands register in every interactive session (Varun, 2026-11-26).
     if (e.isInteractive) {
       // In case the engine starts a session after /clear instead of only ending one.
       seed($)
@@ -229,10 +267,23 @@ export const register: Register = on => {
       })
       await $.command.register({
         name: 'unpark',
-        description: `Pick up the newest next-session note from ${NOTE_DIR}`,
+        description: 'Pick up the newest next-session note',
         immediate: true,
       })
-      const note = await newestNote($, FRESH_DAYS)
+      await $.command.register({
+        name: 'save',
+        description: 'Write a session note and store it in the Claude memory folder, vestige and ByteRover (those that exist)',
+        immediate: true,
+      })
+      // The API only refuses built-in names and gives no winner between plugins, so a clash can only be reported.
+      const clash = await $.command.list().then(
+        list => list.find(c => c.name === 'save' && c.plugin !== 'park'),
+        () => undefined,
+      )
+      if (clash !== undefined) {
+        $.ui.toast(`Another plugin (${clash.plugin ?? clash.source}) also has /save. Which one runs is not defined by the mod API; rename or disable one.`, { timeoutMs: 15_000 })
+      }
+      const note = await newestNote($, await where($), FRESH_DAYS)
       if (note !== undefined) {
         $.ui.toast(`Parked note: ${note}. Type /unpark to pick it up.`, { timeoutMs: 15_000 })
       }
@@ -295,10 +346,23 @@ export const register: Register = on => {
     }
   })
 
+  on('command.run', { command: 'save' }, async $ => {
+    const plan = await layers($, (await where($)).dir)
+    later($, savePrompt(plan))
+    const names = (present: boolean) =>
+      [['Claude memory', plan.memoryDir !== undefined], ['Vestige', plan.vestige], ['ByteRover', plan.brv]]
+        .filter(([, has]) => has === present)
+        .map(([name]) => name)
+        .join(', ') || 'none'
+
+    return { text: `Saving this session. Layers: ${names(true)}; skipped: ${names(false)}.` }
+  })
+
   on('command.run', { command: 'unpark' }, async $ => {
-    const note = await newestNote($, 3650)
-    if (note === undefined) return { text: `No park note in ${NOTE_DIR}.` }
-    later($, seedLine(NOTE_DIR, note))
+    const lay = await where($)
+    const note = await newestNote($, lay, 3650)
+    if (note === undefined) return { text: 'No next-session note found.' }
+    later($, seedLine(lay.dir, note))
 
     return { text: `Picking up ${note}.` }
   })

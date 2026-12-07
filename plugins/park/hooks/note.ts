@@ -14,21 +14,31 @@ export const HEADINGS = [
   'Verify command',
 ] as const
 
+export const layout = (hasDispatch: boolean) =>
+  hasDispatch
+    ? { dir: '.dispatch', nameTemplate: 'MOKA-<topic>-session-start-prompt.md', pattern: /^MOKA-.*-session-start-prompt\.md$/, glob: 'MOKA*.md' }
+    : { dir: '.park', nameTemplate: 'park-<topic>.md', pattern: /^park-.*\.md$/, glob: 'park-*.md' }
+
+export type Layout = ReturnType<typeof layout>
+
 export const FACTS_HEADING = '## Facts (from code, not from the model)'
 
-export const parkPrompt = (noteDir: string, tabList: string) =>
+export const parkPrompt = (lay: Layout, tabList: string, opts: { kanzo: boolean; saveStep: string }) =>
   [
     'Park this session.',
-    '1. Save your own work now: finish or write down anything unsaved. Ask nothing.',
-    `2. Write the start prompt for the next session to the ${noteDir}/ folder of this project as park-<topic>.md. Use exactly these ten headings, in this order, and write "none" under any that is empty:`,
+    `1. ${opts.saveStep}`,
+    `2. Write the start prompt for the next session to ${lay.dir}/${lay.nameTemplate} in the project folder. Use exactly these ten headings, in this order, and write "none" under any that is empty:`,
     ...HEADINGS.map((h, i) => `   ${i + 1}. ${h}`),
-    '   Write each heading as a "## " line. Under "Ruled out", name what was tried and dropped so the next session does not repeat it. Under "Verify command", give one command that shows the work is right.',
-    '3. Reply with the file path and one line per agent tab.',
+    '   Write each heading as a "## " line. Under "First step", name the first step and any agent tab below that did not save. Under "Ruled out", name what was tried and dropped so the next session does not repeat it. Under "Verify command", give one command that shows the work is right.',
+    ...(opts.kanzo
+      ? ["3. If the kanzo MCP server is available, create or update this work's card (project per CLAUDE.md): comment with the start-prompt path and the exact next action, set it to todo with human=true. Skip it when kanzo is not connected."]
+      : []),
+    `${opts.kanzo ? 4 : 3}. Reply with the file path and one line per agent tab.`,
     tabList === '' ? 'There are no other agent tabs.' : `Agent tabs after /park:\n${tabList}`,
   ].join('\n')
 
 // The first prompt of the next chat.
-export const seedLine = (noteDir: string, note: string) => `Read ${noteDir}/${note} and follow it.`
+export const seedLine = (dir: string, note: string) => `Read ${dir}/${note} and follow it.`
 
 type Edit = { tool: string; input: Record<string, unknown> }
 type Msg = { role: string; text: string; toolUses: readonly Edit[]; toolResults?: readonly unknown[] }

@@ -10,9 +10,12 @@
 - When the note is done, a `## Facts (from code, not from the model)` block is added: the files edited this session, the `git status --short` lines (left out outside a git repo) and your last five prompts word for word.
 - You are then asked "Note saved. Continue in a fresh chat?". "Clear and continue" runs `/clear` and the new chat starts with "Read .park/<note> and follow it." "Stay here", Escape, or any error leaves your chat as it was.
 - `/unpark` reads the newest note and follows it. At session start, a short message tells you if a note from the last 3 days exists.
+- `/save` writes a short session note (Done, Not checked, Dead ends, Next step) and stores it in each memory layer you have: the Claude memory folder for this project (`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/memory/`, one file and one `MEMORY.md` line), `vestige ingest`, and `brv curate`. A layer whose folder or command is missing is skipped, and the reply says which ran. `/park` does the same save as its first step.
 - With herdr (see below), `/park` also asks every other idle agent tab to save first, and `/park close` closes the tabs that saved.
 
-Notes go to the `.park/` folder of the project, as `.park/park-<topic>.md`. You may want to add `.park/` to your `.gitignore`.
+Notes go to the `.park/` folder of the project, as `.park/park-<topic>.md`. If the project already has a `.dispatch/` folder, notes go there instead, as `.dispatch/MOKA-<topic>-session-start-prompt.md`. Nothing to set: the folder is detected each time. The `/save` note goes in the same folder as `save-<topic>.md`. You may want to add `.park/` to your `.gitignore`.
+
+If the `kanzo` MCP server is connected, `/park` also asks Claude to update this work's Kanzo card. Without it, that step is left out.
 
 ## What it needs
 
@@ -24,7 +27,7 @@ Install: `claude plugin install park@moka-harness`.
 
 ## Hook events it uses
 
-`session.start`, `session.end`, `turn.complete`, `command.run` (`/park`, `/unpark`).
+`session.start`, `session.end`, `turn.complete`, `command.run` (`/park`, `/unpark`, `/save`).
 
 ## What it deletes or stops
 
@@ -32,12 +35,13 @@ Nothing is deleted. `/park close`, in herdr only, closes the agent tabs of other
 
 ## What it sends off the machine
 
-Nothing. No network. It reads the `.park` folder and writes the note and facts block there. The note is written by Claude in the normal session, so it costs one model turn for each tab parked plus one for this tab. The facts block and the fresh-chat step use no model.
+Nothing from the plugin. No network. `/save` asks Claude to run `vestige ingest` and `brv curate` with a summary of the note; what those two tools do with it is up to them. It reads the `.park` folder and writes the note and facts block there. The note is written by Claude in the normal session, so it costs one model turn for each tab parked plus one for this tab. The facts block and the fresh-chat step use no model.
 
 ## Known limits
 
 - "Saved" means the tab took the save request and went quiet; the plugin does not read the tab to confirm.
 - The list of parked tabs is kept in memory. If you reload Claude Code after `/park`, run `/park` again before `/park close`.
+- Another plugin may also provide `/save` (for example an Obsidian one). The mod API gives no rule for which one wins, so park shows a message at session start when it sees a second `/save`. Disable or rename one.
 - Busy tabs are skipped, not interrupted. They are listed in the note.
 - The facts block is read from the session's record. If a part cannot be read, that part is left out.
 

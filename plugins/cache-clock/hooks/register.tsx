@@ -36,11 +36,8 @@ const CELLS = 20
 
 const last = atom({ plugin: 'cache-clock', key: 'last' } as const, null)
 
-// What the other mods have to say, drawn as one green line under the clock
+// What unattended has to say, drawn as one green line under the clock
 const unattended = atom({ plugin: 'unattended', key: 'on' } as const, false)
-const asks = atom({ plugin: 'layman', key: 'asks' } as const, 0)
-// layman's own threshold: plain mode is on from the second ask
-const PLAIN_FROM = 2
 const NOTES_COLOR = '#4ade80'
 
 export const register: Register = on => {
@@ -105,12 +102,9 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const seen = await read($, last)
-    const notes = [
-      (await read($, unattended)) ? 'unattended on' : null,
-      (await read($, asks)) >= PLAIN_FROM ? 'plain mode' : null,
-    ].filter((n): n is string => n !== null)
+    const isUnattended = await read($, unattended)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const notesRow = notes.length === 0 ? null : <Text color={NOTES_COLOR}>{notes.join(' · ')}</Text>
+    const notesRow = isUnattended ? <Text color={NOTES_COLOR}>unattended on</Text> : null
 
     // A running turn refreshes the cache with every request, so there is nothing to count down
     if (e.props.hasSurvey || e.props.isWorking || seen === null) {

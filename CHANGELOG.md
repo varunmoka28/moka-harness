@@ -2,6 +2,10 @@
 
 Every change to a pinned commit of a third-party entry gets a line here naming the entry.
 
+## v0.11.5 (2026-12-16)
+
+- `cache-clock` 0.2.1: no longer depends on `layman`; the green line under the bar now shows only `unattended on`.
+
 ## v0.11.4 (2026-12-07)
 
 First GitHub release since v0.11.0, so it also carries the changes listed under v0.11.1 to v0.11.3.

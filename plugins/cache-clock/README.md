@@ -4,7 +4,7 @@ Shows above the prompt how many minutes are left before the prompt cache goes co
 
 ## What it does
 
-Claude Code keeps the start of a conversation in a prompt cache so repeat requests are cheaper. When the cache goes cold the next request re-sends everything at full price. This mod draws a countdown bar above the prompt, turns it yellow with 10 minutes left, and shows a toast at 5 minutes. A running turn refreshes the cache on every request, so the countdown only counts down between turns. A button compacts the conversation, which starts a new short prefix and resets the clock. Under the bar one line shows notes from the `unattended` and `layman` plugins.
+Claude Code keeps the start of a conversation in a prompt cache so repeat requests are cheaper. When the cache goes cold the next request re-sends everything at full price. This mod draws a countdown bar above the prompt, turns it yellow with 10 minutes left, and shows a toast at 5 minutes. A running turn refreshes the cache on every request, so the countdown only counts down between turns. A button compacts the conversation, which starts a new short prefix and resets the clock. Under the bar one line shows a note from the `unattended` plugin.
 
 The cache lifetime is read from the session itself. After each turn the mod reads the end of the session transcript, where each cache write says whether it went to the 1 hour or the 5 minute bucket, and the band then says `measured`. Before the first measurement (and where `tail` is missing, as on Windows) the band says `assumed` and uses `CACHE_CLOCK_TTL_MINUTES` if set, else 60 minutes. The measured value wins over the variable.
 
@@ -12,7 +12,7 @@ There is a similar plugin, `cache-tax`, in this marketplace. They overlap; insta
 
 ## What it needs
 
-Claude Code with mods enabled, and `tail` on the path for the measurement. It declares `unattended` and `layman` as dependencies and reads their state (`unattended.on`, `layman.asks`), so installing it installs both from this marketplace. No outside binary or key.
+Claude Code with mods enabled, and `tail` on the path for the measurement. It declares `unattended` as a dependency and reads its state (`unattended.on`), so installing it installs that too from this marketplace. No outside binary or key.
 
 ## Hook events it uses
 

@@ -1,7 +1,7 @@
 {
   "name": "cache-clock",
-  "version": "0.2.0",
-  "description": "Shows above the prompt how many minutes are left before the prompt cache goes cold, with a button to compact the conversation, and under it one green line with what unattended and layman have to say",
+  "version": "0.2.1",
+  "description": "Shows above the prompt how many minutes are left before the prompt cache goes cold, with a button to compact the conversation, and under it one green line with what unattended has to say",
   "author": {
     "name": "moka-harness"
   },
@@ -9,7 +9,6 @@
   "repository": "https://github.com/varunmoka28/moka-harness",
   "types": "./types/index.d.ts",
   "dependencies": [
-    "unattended",
-    "layman"
+    "unattended"
   ]
 }

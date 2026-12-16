@@ -97,7 +97,7 @@ test('a subagent turn does not restart the clock, and a running turn hides it', 
   await band.unmount()
 })
 
-test('the other mods state shows as one green line, with or without the clock', async ($, on) => {
+test('the unattended state shows as one green line, with or without the clock', async ($, on) => {
   const held = state(on)
   mock.env(on, {})
   mock.clock(on, { now: 1_000_000 })
@@ -110,18 +110,17 @@ test('the other mods state shows as one green line, with or without the clock', 
   await band.unmount()
 
   held.set('unattended.on', true)
-  held.set('layman.asks', 2)
 
   // Before the first turn there is no clock, only the line
   band = await $.ui.mount(BAND)
   expect(await band.find(MINUTES)).toBeUndefined()
-  expect((await band.find({ type: 'Text', text: /^unattended/ }))?.text).toBe('unattended on · plain mode')
+  expect((await band.find({ type: 'Text', text: /^unattended/ }))?.text).toBe('unattended on')
   await band.unmount()
 
   await $.turn.complete(TURN)
   band = await $.ui.mount(BAND)
   expect((await band.find(MINUTES))?.text).toBe('cheap for 60 min')
-  expect((await band.find({ type: 'Text', text: /^unattended/ }))?.text).toBe('unattended on · plain mode')
+  expect((await band.find({ type: 'Text', text: /^unattended/ }))?.text).toBe('unattended on')
   await band.unmount()
 
 })

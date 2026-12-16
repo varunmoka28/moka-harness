@@ -17,7 +17,7 @@
   {
     "name": "cache-clock",
     "source": "./plugins/cache-clock",
-    "description": "Countdown above the prompt for the prompt cache, with a compact button. Needs the unattended and layman plugins (installed as dependencies)."
+    "description": "Countdown above the prompt for the prompt cache, with a compact button. Needs the unattended plugin (installed as a dependency)."
   },
   {
     "name": "image-shrinker",

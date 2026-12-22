@@ -75,6 +75,15 @@ class Router(unittest.TestCase):
             log = (Path(data) / "jev-router-usage.jsonl").read_text()
         self.assertNotIn("slide", log)
 
+    def test_main_arms_a_deadline_shorter_than_the_hook_timeout(self):
+        stdin = io.StringIO(json.dumps({"prompt": "fix it"}))
+        with mock.patch.object(r.signal, "signal") as handler, mock.patch.object(r.signal, "setitimer") as timer, \
+                mock.patch.object(r.sys, "stdin", stdin), mock.patch.object(r, "catalog", return_value=SKILLS):
+            r.main()
+        timer.assert_called_once_with(r.signal.ITIMER_REAL, r.DEADLINE_S)
+        self.assertEqual(handler.call_args[0][0], r.signal.SIGALRM)
+        self.assertLess(r.DEADLINE_S, 10)
+
 
 if __name__ == "__main__":
     unittest.main()

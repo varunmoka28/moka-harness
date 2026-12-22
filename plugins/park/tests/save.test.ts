@@ -1,14 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 import { memoryDirFor, savePrompt } from '../hooks/save'
 
-const ALL = { dir: '.dispatch', memoryDir: '/c/projects/p/memory', vestige: true, brv: true }
+const ALL = { dir: '.dispatch', memoryDir: '/c/projects/p/memory', vestige: true }
 
-test('savePrompt lists all three layers when they exist', () => {
+test('savePrompt lists both layers when they exist', () => {
   const p = savePrompt(ALL)
   expect(p).toContain('.dispatch/save-<topic>.md')
   expect(p).toContain('MEMORY.md')
   expect(p).toContain('vestige ingest')
-  expect(p).toContain('brv curate')
   expect(p).not.toContain('Skip these layers')
 })
 
@@ -19,13 +18,10 @@ test('a missing layer is named as skipped and its command is absent', () => {
   const noVes = savePrompt({ ...ALL, vestige: false })
   expect(noVes).toContain('vestige CLI not found')
   expect(noVes).not.toContain('vestige ingest')
-  const noBrv = savePrompt({ ...ALL, brv: false })
-  expect(noBrv).toContain('brv CLI not found')
-  expect(noBrv).not.toContain('brv curate')
 })
 
 test('with no layers the note step and the reply step remain', () => {
-  const p = savePrompt({ dir: '.park', vestige: false, brv: false })
+  const p = savePrompt({ dir: '.park', vestige: false })
   expect(p).toContain('1. Write a short session note to .park/save-<topic>.md')
   expect(p).toContain('2. Reply with one line per layer')
   expect(p).not.toContain('vestige ingest')

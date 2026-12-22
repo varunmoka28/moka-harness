@@ -412,19 +412,17 @@ test('/save registers and submits the save prompt; vestige is in it only when `w
   expect(seen.submitted).toHaveLength(1)
   expect(seen.submitted[0]).toContain('Save this session. Ask no questions.')
   expect(seen.submitted[0]).toContain('vestige ingest')
-  expect(seen.submitted[0]).toContain('ByteRover (brv CLI not found)')
-  expect(seen.submitted[0]).not.toContain('brv curate')
+  expect(seen.submitted[0]).not.toContain('ByteRover')
 })
 
 test('/save names vestige as skipped when `which vestige` fails', async ($, on) => {
-  const seen = host(on, { which: ['brv'], noMemory: true })
+  const seen = host(on, { which: [], noMemory: true })
   await $.session.start(START)
   await $.command.run({ command: 'save', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
   await settle(seen.clock)
   expect(seen.submitted[0]).not.toContain('vestige ingest')
   expect(seen.submitted[0]).toContain('Vestige (vestige CLI not found)')
   expect(seen.submitted[0]).toContain('Claude memory (memory folder not found)')
-  expect(seen.submitted[0]).toContain('brv curate')
 })
 
 test('/save registers whatever persona the session has', async ($, on) => {

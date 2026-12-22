@@ -1,6 +1,6 @@
 {
   "name": "prompt-enhancer",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Rewrite a rough prompt in place using project rules and Jev-ranked skills. Needs a TypeSafe API key; calls are paid.",
   "author": { "name": "moka-harness" },
   "repository": "https://github.com/varunmoka28/moka-harness",

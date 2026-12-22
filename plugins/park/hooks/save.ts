@@ -1,6 +1,6 @@
 // Pure helpers for /save: no host calls, so the tests can import them directly.
 
-export type Plan = { dir: string; memoryDir?: string; vestige: boolean; brv: boolean }
+export type Plan = { dir: string; memoryDir?: string; vestige: boolean }
 
 // Claude Code names a project's folder after its path, every character outside A-Z, a-z, 0-9 turned into '-'.
 export const memoryDirFor = (cwd: string, configDir: string) =>
@@ -22,10 +22,6 @@ export const savePrompt = (plan: Plan) => {
       `Vestige: run vestige ingest "<2 to 4 sentence summary of the note, with the next step>" --node-type note --tags session --source ${note}. The command takes the text itself, not a file path.`,
     )
   } else skipped.push('Vestige (vestige CLI not found)')
-
-  if (plan.brv) {
-    steps.push(`ByteRover: run brv curate "<same summary>" -f ${note}`)
-  } else skipped.push('ByteRover (brv CLI not found)')
 
   return [
     'Save this session. Ask no questions.',

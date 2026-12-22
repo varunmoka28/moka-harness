@@ -10,7 +10,7 @@
 - When the note is done, a `## Facts (from code, not from the model)` block is added: the files edited this session, the `git status --short` lines (left out outside a git repo) and your last five prompts word for word.
 - You are then asked "Note saved. Continue in a fresh chat?". "Clear and continue" runs `/clear` and the new chat starts with "Read .park/<note> and follow it." "Stay here", Escape, or any error leaves your chat as it was.
 - `/unpark` reads the newest note and follows it. At session start, a short message tells you if a note from the last 3 days exists.
-- `/save` writes a short session note (Done, Not checked, Dead ends, Next step) and stores it in each memory layer you have: the Claude memory folder for this project (`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/memory/`, one file and one `MEMORY.md` line), `vestige ingest`, and `brv curate`. A layer whose folder or command is missing is skipped, and the reply says which ran. `/park` does the same save as its first step.
+- `/save` writes a short session note (Done, Not checked, Dead ends, Next step) and stores it in each memory layer you have: the Claude memory folder for this project (`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/memory/`, one file and one `MEMORY.md` line) and `vestige ingest`. A layer whose folder or command is missing is skipped, and the reply says which ran. `/park` does the same save as its first step.
 - With herdr (see below), `/park` also asks every other idle agent tab to save first, and `/park close` closes the tabs that saved.
 
 Notes go to the `.park/` folder of the project, as `.park/park-<topic>.md`. If the project already has a `.dispatch/` folder, notes go there instead, as `.dispatch/MOKA-<topic>-session-start-prompt.md`. Nothing to set: the folder is detected each time. The `/save` note goes in the same folder as `save-<topic>.md`. You may want to add `.park/` to your `.gitignore`.
@@ -35,7 +35,7 @@ Nothing is deleted. `/park close`, in herdr only, closes the agent tabs of other
 
 ## What it sends off the machine
 
-Nothing from the plugin. No network. `/save` asks Claude to run `vestige ingest` and `brv curate` with a summary of the note; what those two tools do with it is up to them. It reads the `.park` folder and writes the note and facts block there. The note is written by Claude in the normal session, so it costs one model turn for each tab parked plus one for this tab. The facts block and the fresh-chat step use no model.
+Nothing from the plugin. No network. `/save` asks Claude to run `vestige ingest` with a summary of the note; what vestige does with it is up to vestige. It reads the `.park` folder and writes the note and facts block there. The note is written by Claude in the normal session, so it costs one model turn for each tab parked plus one for this tab. The facts block and the fresh-chat step use no model.
 
 ## Known limits
 

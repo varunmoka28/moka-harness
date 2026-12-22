@@ -101,7 +101,7 @@ async function layers($: EngineInterface, dir: string): Promise<Plan> {
   }
   const found = await $.fs.list(memoryDir).then(() => true, () => false)
 
-  return { dir, memoryDir: found ? memoryDir : undefined, vestige: await has('vestige'), brv: await has('brv') }
+  return { dir, memoryDir: found ? memoryDir : undefined, vestige: await has('vestige') }
 }
 
 // The park request goes out once the tabs have settled; remember which notes exist before the model writes one.
@@ -272,7 +272,7 @@ export const register: Register = on => {
       })
       await $.command.register({
         name: 'save',
-        description: 'Write a session note and store it in the Claude memory folder, vestige and ByteRover (those that exist)',
+        description: 'Write a session note and store it in the Claude memory folder and vestige (those that exist)',
         immediate: true,
       })
       // The API only refuses built-in names and gives no winner between plugins, so a clash can only be reported.
@@ -350,7 +350,7 @@ export const register: Register = on => {
     const plan = await layers($, (await where($)).dir)
     later($, savePrompt(plan))
     const names = (present: boolean) =>
-      [['Claude memory', plan.memoryDir !== undefined], ['Vestige', plan.vestige], ['ByteRover', plan.brv]]
+      [['Claude memory', plan.memoryDir !== undefined], ['Vestige', plan.vestige]]
         .filter(([, has]) => has === present)
         .map(([name]) => name)
         .join(', ') || 'none'

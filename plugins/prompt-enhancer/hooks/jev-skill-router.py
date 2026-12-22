@@ -6,12 +6,13 @@ request with a Noul question per candidate. Winners are injected as context,
 so descriptions dropped from the truncated skill listing still reach Claude.
 Fails silent: any error means no injection, never a blocked prompt.
 """
-import json, math, os, re, sys, time, urllib.request
+import json, math, os, re, signal, sys, time, urllib.request
 from pathlib import Path
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
 TOP_K, THRESHOLD, MAX_SHOWN = 20, 0.6, 4
+DEADLINE_S = 4  # whole run, so a slow reply cannot hold up the caller
 # Skills triggered by the kind of work, not topic words: always sent to Jev.
 ALWAYS = ["superpowers:systematic-debugging", "superpowers:brainstorming",
           "superpowers:writing-plans", "superpowers:test-driven-development"]
@@ -146,6 +147,10 @@ def route(prompt, cwd, skills=None):
 def main():
     if os.environ.get("JEV_ROUTER_OFF"):
         return
+    # urlopen's timeout is per socket operation, so a slow server can add several waits
+    # together. Give up silently after DEADLINE_S in total.
+    signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+    signal.setitimer(signal.ITIMER_REAL, DEADLINE_S)
     data = json.load(sys.stdin)
     cwd = data.get("cwd")
     skills = catalog(cwd)

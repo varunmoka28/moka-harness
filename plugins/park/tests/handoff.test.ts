@@ -58,6 +58,7 @@ const host = (
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('ui.status', () => ({ value: undefined }))
   on('session.cwd', () => ({ value: '/repo' }))
+  on('session.id', () => ({ value: 'code-1' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => {
     seen.commands.push(e.name)
@@ -98,6 +99,10 @@ const host = (
     if (e.argv[0] === 'git') {
       const g = opts.git ?? ' M a.ts\n?? b.ts\n'
       return typeof g === 'number' ? { value: { ...OK, exitCode: g, stdout: '' } } : { value: { ...OK, stdout: g } }
+    }
+    if (e.argv[0] === 'printenv') {
+      const v = opts.env?.[e.argv[1] ?? '']
+      return { value: { ...OK, exitCode: v ? 0 : 1, stdout: v ? `${v}\n` : '' } }
     }
     if (e.argv[0] === 'which') return { value: { ...OK, exitCode: opts.which?.includes(e.argv[1] ?? '') ? 0 : 1, stdout: '' } }
 
@@ -441,4 +446,28 @@ test('no clash toast when no other plugin has /save', async ($, on) => {
   const seen = host(on, { commands: [{ name: 'save', plugin: 'park' }] })
   await $.session.start(START)
   expect(seen.toasts).toEqual([])
+})
+
+test('/save carries the session code, the agent and the command that reopens it', async ($, on) => {
+  const seen = host(on, { which: ['vestige'], env: { PARK_AGENT_VAR: 'AGENT_NAME', AGENT_NAME: 'reviewer' } })
+  await $.session.start(START)
+  await $.command.run({ command: 'save', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
+  await settle(seen.clock)
+  expect(seen.submitted[0]).toContain('cd /repo && AGENT_NAME=reviewer claude --resume code-1')
+  expect(seen.submitted[0]).toContain('--tags session,reviewer')
+  expect(seen.submitted[0]).toContain('Session code-1"')
+})
+
+test('/save leaves the agent out when PARK_AGENT_VAR is not set, or is not a variable name', async ($, on) => {
+  const seen = host(on, { which: ['vestige'], env: { AGENT_NAME: 'reviewer', PARK_AGENT_VAR: 'x; rm' } })
+  await $.session.start(START)
+  await $.command.run({ command: 'save', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
+  await settle(seen.clock)
+  expect(seen.submitted[0]).toContain('cd /repo && claude --resume code-1')
+  expect(seen.submitted[0]).not.toContain('reviewer')
+})
+
+test('the facts block says how to reopen the session', () => {
+  expect(factsBlock({ reopen: 'claude --resume x' })).toContain('### Reopen this session\n```\nclaude --resume x')
+  expect(factsBlock({})).not.toContain('Reopen')
 })

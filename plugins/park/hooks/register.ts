@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { FACTS_HEADING, type Layout, editedFiles, factsBlock, lastPrompts, layout, parkPrompt, seedLine } from './note'
-import { type Plan, memoryDirFor, savePrompt } from './save'
+import { type Plan, type Session, memoryDirFor, reopen, savePrompt } from './save'
 
 type Agent = {
   pane_id: string
@@ -88,6 +88,24 @@ function later($: EngineInterface, text: string) {
   $.clock.after(250, () => void $.prompt.submit({ text, asUser: true }))
 }
 
+// Who runs this session, when PARK_AGENT_VAR names the environment variable that says it.
+async function thisAgent($: EngineInterface): Promise<Session['agent']> {
+  const variable = await $.env.get('PARK_AGENT_VAR')
+  if (!variable || !/^[A-Za-z_]\w*$/.test(variable)) return undefined
+  // $.env.get takes only a literal name, so printenv reads this one.
+  const name = (await $.process.run(['printenv', variable])).stdout.trim()
+  return name ? { name, variable } : undefined
+}
+
+// The session code, so the saved session can be reopened. Left out when the host does not give one.
+async function thisSession($: EngineInterface): Promise<Session | undefined> {
+  try {
+    return { id: await $.session.id(), cwd: await $.session.cwd(), agent: await thisAgent($) }
+  } catch {
+    return undefined
+  }
+}
+
 // A layer that cannot be found is left out of the plan and named as skipped, never an error.
 async function layers($: EngineInterface, dir: string): Promise<Plan> {
   const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${await $.env.get('HOME')}/.claude`
@@ -101,7 +119,7 @@ async function layers($: EngineInterface, dir: string): Promise<Plan> {
   }
   const found = await $.fs.list(memoryDir).then(() => true, () => false)
 
-  return { dir, memoryDir: found ? memoryDir : undefined, vestige: await has('vestige') }
+  return { dir, memoryDir: found ? memoryDir : undefined, vestige: await has('vestige'), session: await thisSession($) }
 }
 
 // The park request goes out once the tabs have settled; remember which notes exist before the model writes one.
@@ -130,6 +148,8 @@ async function writtenNote($: EngineInterface, before: Map<string, number>): Pro
 // Adds what the code can read for itself. Appends only; a part that fails is left out.
 async function addFacts($: EngineInterface, path: string) {
   const parts: Parameters<typeof factsBlock>[0] = {}
+  const session = await thisSession($)
+  if (session !== undefined) parts.reopen = reopen(session)
   try {
     const messages = await $.session.messages()
     parts.files = editedFiles(messages)

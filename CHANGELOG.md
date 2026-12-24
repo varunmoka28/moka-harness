@@ -2,6 +2,18 @@
 
 Every change to a pinned commit of a third-party entry gets a line here naming the entry.
 
+## v0.12.2 (2026-12-24)
+
+- `park` 0.4.1: `PARK_AGENT_VAR` names the environment variable that holds the agent's name, for the reopen command and the Vestige tag. Without it no agent name is written.
+
+## v0.12.1 (2026-12-24)
+
+- Fixes a path in a `park` test that the leak scan refuses. No change to what the plugin does.
+
+## v0.12.0 (2026-12-24)
+
+- `park` 0.4.0: the `/save` note, its Vestige entry and the `/park` facts block now carry the session code and the command that reopens the session (`claude --resume <code>` in the same folder).
+
 ## v0.11.7 (2026-12-22)
 
 - `prompt-enhancer` 0.1.4: the bundled skill router now gives up after 4 seconds in total, so a slow TypeSafe reply can no longer keep Enhance waiting for longer.

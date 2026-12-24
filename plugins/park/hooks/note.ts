@@ -69,8 +69,9 @@ export function lastPrompts(messages: readonly Msg[], count: number): string[] {
 }
 
 // Each part is optional: a part that could not be read is left out and the rest still go in.
-export function factsBlock(parts: { files?: string[]; git?: string; prompts?: string[] }): string {
+export function factsBlock(parts: { reopen?: string; files?: string[]; git?: string; prompts?: string[] }): string {
   const out = ['', FACTS_HEADING]
+  if (parts.reopen !== undefined) out.push('', '### Reopen this session', '```', parts.reopen, '```')
   if (parts.files !== undefined) {
     out.push('', '### Files edited this session', ...(parts.files.length === 0 ? ['none'] : parts.files.map(f => `- ${f}`)))
   }

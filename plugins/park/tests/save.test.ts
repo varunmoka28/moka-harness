@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { memoryDirFor, savePrompt } from '../hooks/save'
+import { memoryDirFor, reopen, savePrompt } from '../hooks/save'
 
 const ALL = { dir: '.dispatch', memoryDir: '/c/projects/p/memory', vestige: true }
 
@@ -37,4 +37,13 @@ test('the vestige command passes the summary as content and the note as --source
 test('memoryDirFor turns every non-alphanumeric character into a dash', () => {
   expect(memoryDirFor('/work/alex/my-repo', '/h/.claude')).toBe('/h/.claude/projects/-work-alex-my-repo/memory')
   expect(memoryDirFor('/a/.b c/d', '/c')).toBe('/c/projects/-a--b-c-d/memory')
+})
+
+test('reopen quotes a folder with a space and leaves out a missing agent', () => {
+  expect(reopen({ id: 'i', cwd: '/a b' })).toBe("cd '/a b' && claude --resume i")
+})
+
+test('without a session code the note and vestige steps still work', () => {
+  expect(savePrompt(ALL)).not.toContain('reopen with')
+  expect(savePrompt(ALL)).toContain('--tags session --source')
 })

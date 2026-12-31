@@ -1,6 +1,6 @@
 {
   "name": "multi-agent-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Guidance on splitting work between agents, plus hooks for tuios users: list tuios windows and flag finished or idle ones, close empty or runaway ones (dry-run until switched on). Each hook does nothing when its tool is missing.",
   "author": {
     "name": "moka-harness"

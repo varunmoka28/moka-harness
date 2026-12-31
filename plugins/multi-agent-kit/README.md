@@ -14,7 +14,7 @@ One skill on splitting work between agents, two hooks and two helper scripts for
 
 - Optional: herdr, only for the `herdr_tab_label` option.
 - tuios for the two tuios hooks, and `jq`. If tuios or jq is missing, both hooks do nothing.
-- macOS for the reaper (`md5`, `stat -f`).
+- macOS or Linux.
 - Optional: Codex and agy, only if you run them in tuios windows. They write no transcript, so the status hook never flags them as done.
 
 Options:

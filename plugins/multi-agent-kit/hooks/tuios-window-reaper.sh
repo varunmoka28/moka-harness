@@ -16,10 +16,13 @@
 # It closes things, so: it does nothing until tuios_session names a session; it only reports
 # ("would close") until reaper_dry_run is switched off; every action goes to
 # ${CLAUDE_PLUGIN_DATA}/reaper.log. Needs tuios and jq; with either missing it does nothing.
-# macOS: uses md5 and stat -f.
+# Works on macOS (md5, stat -f) and on Linux (md5sum, stat -c).
 # REAPER_SOCK and REAPER_PROJECTS override the daemon socket and the transcript folder (used by tests/multi-agent-kit/test_hooks.sh).
 set -u
 now=$(date +%s)
+# File time in epoch seconds. stat -c first: on Linux, stat -f means "file system" and prints text instead of failing.
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q -s "$1"; else printf '%s' "$1" | md5sum | cut -d' ' -f1; fi; }
 PROJECTS=${REAPER_PROJECTS:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}
 # The last non-empty line of the agent's own last message, from its transcript. Empty when there is none.
 # $1 cwd, $2 pid: only a transcript written since this window's process started counts, because two windows in
@@ -31,7 +34,7 @@ agent_last_line() {
   started=$(( now - $(ps -o etime= -p "$2" 2>/dev/null | awk -F'[-:]' '{s=0; for(i=1;i<=NF;i++) s=s*(i==2&&NF==4?24:60)+$i; print s+0}') ))
   f=$(ls -t "$PROJECTS/$slug"/*.jsonl 2>/dev/null | head -1)
   [ -n "$f" ] || return 0
-  [ "$(stat -f %m "$f")" -ge "$started" ] || return 0
+  [ "$(mtime "$f")" -ge "$started" ] || return 0
   jq -r 'select(.type=="assistant") | [.message.content[]? | select(.type=="text") | .text] | join("\n")' "$f" 2>/dev/null \
     | grep -v '^[[:space:]]*$' | tail -n 1
 }
@@ -76,7 +79,7 @@ while IFS=$'\x1f' read -r id name state pid; do
     reason="no agent"
   fi
   screen=$(tuios capture-pane -s "$SESSION" -w "$id" 2>/dev/null)
-  h=$(md5 -q -s "$screen"); first=$(grep "^$id $h " "$SEEN" | cut -d' ' -f3)
+  h=$(md5_of "$screen"); first=$(grep "^$id $h " "$SEEN" | cut -d' ' -f3)
   [ -z "$first" ] && first=$now
   if [ "$state" = working ]; then
     wfirst=$(grep "^$id " "$WORK" | cut -d' ' -f2); [ -z "$wfirst" ] && wfirst=$now

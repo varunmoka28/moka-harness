@@ -32,7 +32,8 @@ printf '{"windows":[{"window_id":"w1","display_name":"worker","agent_state":"wor
 printf '{"items":[{"window":"w2","name":"asker","kind":"question"}]}' > "$FAKE_ATTN"
 export PATH="$T/bin:$PATH"
 reap() { bash "$H/tuios-window-reaper.sh" "$@" >/dev/null 2>&1; }
-seed() { mkdir -p "$CLAUDE_PLUGIN_DATA"; echo "w1 $(( $(date +%s) - 8000 ))" > "$CLAUDE_PLUGIN_DATA/reaper.work"; echo "w3 $(md5 -q -s 'a screen') $(( $(date +%s) - 90000 ))" > "$CLAUDE_PLUGIN_DATA/reaper.seen"; }
+md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q -s "$1"; else printf '%s' "$1" | md5sum | cut -d' ' -f1; fi; }
+seed() { mkdir -p "$CLAUDE_PLUGIN_DATA"; echo "w1 $(( $(date +%s) - 8000 ))" > "$CLAUDE_PLUGIN_DATA/reaper.work"; echo "w3 $(md5_of 'a screen') $(( $(date +%s) - 90000 ))" > "$CLAUDE_PLUGIN_DATA/reaper.seen"; }
 
 # ---- reaper: scope ----
 reap; check "no session named: does nothing" test ! -e "$CLAUDE_PLUGIN_DATA" -a ! -e "$T/calls"

@@ -9,6 +9,10 @@ After most replies, a "What next?" button appears above the prompt box. Press it
 - After a reply of 80 characters or more (configurable), "What next?" appears. Press `1` (with an empty prompt box) or click it.
 - Press `1`, `2` or `3` (with an empty prompt box) to put that suggestion in the box. Edit it, then press Enter. `0` dismisses the suggestions. Tab takes the greyed-out first suggestion.
 
+### Jev ranking (optional)
+
+Turn on the "Rank suggestions with Jev" option to have TypeSafe's Jev model score each suggestion from 0 to 100 and put the best first. In `/auto` mode the top one is sent. Calls are paid. If Jev cannot answer within 4 seconds, the suggestions show unscored with the reason.
+
 ### Auto mode
 
 Off at the start of every session.
@@ -25,9 +29,9 @@ Off at the start of every session.
 
 Install: `claude plugin install next-steps-autopilot@moka-harness`.
 
-Claude Code 2.1.287 or newer. Tested on macOS in the terminal; other systems, the desktop app and code editor plug-ins are untested. No outside tool, key or binary.
+Claude Code 2.1.287 or newer. Tested on macOS in the terminal; other systems, the desktop app and code editor plug-ins are untested. No outside tool or binary. A TypeSafe API key only if you turn on Jev ranking.
 
-Options (set through the plugin's configuration): `minAnswerChars`, `suggestSkills`, `autoSeconds`.
+Options (set through the plugin's configuration): `minAnswerChars`, `suggestSkills`, `autoSeconds`, `jevScoring`, `TYPESAFE_API_KEY`.
 
 ## Hook events it uses
 
@@ -39,7 +43,7 @@ Nothing is deleted. In auto mode it holds a suggestion that matches the risky-wo
 
 ## What it sends off the machine
 
-No network access of its own and no files read or written; state lives in memory only. Each press of "What next?" (or each reply while `/auto` is on) makes one short extra request to the model your session already uses, reusing the conversation Claude has. The request lists your skills and your commands that start with `/` so a suggestion can be one of them; switch that off with the "Suggest skills and slash commands" option.
+No files are read or written; state lives in memory only. With Jev ranking off (the default) there is no network access of its own. With it on, each set of suggestions makes one paid request to `api.typesafe.ai` carrying your latest message (up to 2,000 characters), the answer (up to 6,000) and the suggestions. Each press of "What next?" (or each reply while `/auto` is on) makes one short extra request to the model your session already uses, reusing the conversation Claude has. The request lists your skills and your commands that start with `/` so a suggestion can be one of them; switch that off with the "Suggest skills and slash commands" option.
 
 ## Known limits
 

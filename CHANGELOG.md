@@ -2,6 +2,10 @@
 
 Every change to a pinned commit of a third-party entry gets a line here naming the entry.
 
+## v0.13.1 (2026-12-31)
+
+- `next-steps-autopilot` 0.7.0: optional Jev ranking (`jevScoring`, off by default) scores each suggestion from 0 to 100 and puts the best first. Paid per request; it sends your latest message, the answer and the suggestions to `api.typesafe.ai` with your own key.
+
 ## v0.12.2 (2026-12-24)
 
 - `park` 0.4.1: `PARK_AGENT_VAR` names the environment variable that holds the agent's name, for the reopen command and the Vestige tag. Without it no agent name is written.

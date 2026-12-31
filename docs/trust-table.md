@@ -23,7 +23,7 @@ One row per entry in `.claude-plugin/marketplace.json`. Read [how far to trust t
 | image-shrinker | core | moka-harness | MIT | in this repo | Yes: mod hooks (TypeScript) | No |  |  |
 | input-router | core | moka-harness, with code from Creator Scripts | MIT | in this repo | Yes: mod hooks (TypeScript) | Yes: text of large files and connector results goes to a small Claude model through your own account, when the mod is on. |  |  |
 | layman | core | moka-harness | MIT | in this repo | Yes: mod hooks (TypeScript) | No |  |  |
-| next-steps-autopilot | core | moka-harness, built on next-steps by Thariq Shihipar | MIT | in this repo | Yes: mod hooks (TypeScript) | Yes: one extra request to your session model per suggestion, listing your skills and commands unless switched off. |  |  |
+| next-steps-autopilot | core | moka-harness, built on next-steps by Thariq Shihipar | MIT | in this repo | Yes: mod hooks (TypeScript) | Yes: one extra request to your session model per suggestion, listing your skills and commands unless switched off. With Jev ranking on (off by default): your latest message, the answer and the suggestions to api.typesafe.ai with your key. |  |  |
 | noticeboard | core | Ray Amjad, changed by moka-harness | MIT | in this repo | Yes: mod hooks (TypeScript) | Yes: exploring an option starts a child claude session that sends the conversation to the model. |  |  |
 | park | core | moka-harness | MIT | in this repo | Yes: mod hooks (TypeScript) | No |  |  |
 | read-fence | core | moka-harness | MIT | in this repo | Yes: mod hooks (TypeScript) | No |  |  |

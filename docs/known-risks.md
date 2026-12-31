@@ -37,7 +37,7 @@ Any plugin that makes a model call does so through Claude Code, on your own acco
 
 - `input-router`: the text of large files and connector results goes to a small Claude model. Off by default.
 - `clean-view`, `tab-namer`, `side-chat`, `reddit-watch`, `next-steps-autopilot`: short extra model calls, as each README describes. `terminal-desk` makes one only if you run `/desk check on`.
-- `dispatch-router`, `prompt-enhancer`, `run-ledger`: send text to `api.typesafe.ai` with your key. The last one only when its `mode` is not `off`.
+- `dispatch-router`, `prompt-enhancer`, `run-ledger`: send text to `api.typesafe.ai` with your key. The last one only when its `mode` is not `off`. `next-steps-autopilot` does so only when you turn on its `jevScoring` option (off by default).
 - `reddit-watch`: fetches public RSS feeds from `www.reddit.com`. Off until you type `/reddit on`.
 - `fork-cleanup`: talks to GitHub through `gh`.
 - MCP servers in bundles: `context7` (core-bundle) sends library lookups to the Context7 service. `alphaxiv` (research) sends paper searches to alphaxiv.org. `claude-peers` and `kanzo` (multi-agent) run on your machine.

@@ -1,6 +1,6 @@
 {
   "name": "next-steps-autopilot",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "A What next? button above the prompt box asks for suggested next prompts only when pressed. Type /auto to have suggestion 1 sent after a countdown you set; off by default.",
   "author": {
     "name": "moka-harness"
@@ -38,6 +38,20 @@
       "description": "How long /auto waits before sending suggestion 1. 0 sends at once. /auto <seconds> changes it for one session.",
       "required": false,
       "default": 10
+    },
+    "jevScoring": {
+      "type": "boolean",
+      "title": "Rank suggestions with Jev",
+      "description": "Score each suggestion with TypeSafe Jev and put the best first. Paid per request; sends your latest message, the answer and the suggestions to api.typesafe.ai. Needs a TypeSafe API key.",
+      "required": false,
+      "default": false
+    },
+    "TYPESAFE_API_KEY": {
+      "type": "string",
+      "title": "TypeSafe API key",
+      "description": "Only for Jev ranking. TYPESAFE_API_KEY in the environment works too.",
+      "required": false,
+      "sensitive": true
     }
   }
 }

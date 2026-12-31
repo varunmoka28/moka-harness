@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AgentRow, Assumption, Draft, PeerRow, Slice, Stats, Undone } from '../types'
+import type { Activity, AgentRow, Assumption, Draft, PeerRow, Slice, Stats, Undone } from '../types'
 
 const PANE = 'desk'
 const AMBER = '#b08d3a'
@@ -159,6 +159,38 @@ const isHidden = atom({ plugin: 'terminal-desk', key: 'isHidden' } as const, fal
 const peers = atom({ plugin: 'terminal-desk', key: 'peers' } as const, [] as PeerRow[])
 const isDeskOpen = atom({ plugin: 'terminal-desk', key: 'isDeskOpen' } as const, false)
 const drafts = atom({ plugin: 'terminal-desk', key: 'drafts' } as const, [] as Draft[])
+const activity = atom({ plugin: 'terminal-desk', key: 'activity' } as const, null as Activity | null)
+
+const READERS = ['Read', 'Grep', 'Glob']
+// A command at the start of one part of a shell line, past any VAR=x and runner in front of it.
+const TESTS = /^(?:\w+=\S*\s+)*(?:(?:npx|bunx|uv run|poetry run|python3? -m)\s+)?(?:\S*\/)?(?:pytest|unittest|vitest|jest|mocha|rspec|playwright test|(?:npm|pnpm|yarn|bun|deno)(?: run)? test|(?:go|cargo|swift|make|claude plugin) test|cargo nextest)\b/
+const READS = /^(?:cat|head|tail|sed -n|rg|grep|ls|find)\b(?!.*[^2&]>)/
+const activityOf = (tool: string, command = ''): Activity | null => {
+  if (WRITERS.includes(tool)) return 'writing'
+  if (READERS.includes(tool)) return 'reading'
+  if (tool !== 'Bash') return null
+  const parts = command.split(/&&|\|\||[;|\n]/).map(part => part.trim())
+  if (parts.some(part => TESTS.test(part))) return 'testing'
+  return READS.test(parts.find(part => part !== '' && !part.startsWith('cd ')) ?? '') ? 'reading' : null
+}
+
+// Most reads and writes end in milliseconds, so the last one stays up this long.
+const LINGER_MS = 1500
+// Code Mode writes files from a script, so its text says what is coming before anything runs.
+const SCRIPT_WRITES = /\b(?:write|edit|Write|Edit)\(/
+const underway: Activity[] = []
+let shown = 0
+const showActivity = async ($: EngineInterface, kind: Activity | null): Promise<void> => {
+  shown += 1
+  if ((await read($, activity)) !== kind) await update($, activity, () => kind)
+}
+const settleActivity = ($: EngineInterface): void => {
+  const mine = shown
+  $.clock.after(LINGER_MS, () => {
+    if (mine === shown) void showActivity($, underway.at(-1) ?? null)
+  })
+}
+
 const draftInput = (e: Record<string, unknown>): Record<string, unknown> => {
   const { tool, tool_use_id, agentId, ...input } = e
   return input
@@ -579,7 +611,31 @@ export const register: Register = on => {
         : { ...s, now: at, agents: withAgent(s.agents, agentId, at, row => ({ ...row, endedAt: null })) }
     })
 
-    const result = yield* next(e)
+    // A file is written while its text streams in, well before the tool itself runs.
+    const steps = next(e)
+    let step = await steps.next()
+    let script: string | null = null
+    try {
+      while (step.done !== true) {
+        const chunk = step.value
+        if (agentId === undefined && chunk.kind === 'tool') {
+          script = chunk.name === 'REPL' ? '' : null
+          await showActivity($, activityOf(chunk.name))
+        } else if (chunk.kind === 'input' && script !== null) {
+          script += chunk.json
+          if (SCRIPT_WRITES.test(script)) {
+            script = null
+            await showActivity($, 'writing')
+          } else script = script.slice(-20)
+        }
+        yield chunk
+        step = await steps.next()
+      }
+    } finally {
+      await steps.return(undefined as never)
+      if (agentId === undefined) settleActivity($)
+    }
+    const result = step.value
     // Each request reports its own token counts; `input_tokens` is the uncached
     // part alone, a cached prompt reports nearly all of its input under the two cache fields.
     const u = result.usage
@@ -621,7 +677,18 @@ export const register: Register = on => {
       return { deny: 'terminal-desk kept this feedback draft in the /desk pane; nothing was sent. The user sends or deletes it there.' } as never
     }
 
-    const ran = await next(e)
+    const doing = calledBy === undefined ? activityOf(called, String((e as { command?: unknown }).command ?? '')) : null
+    if (doing !== null) {
+      underway.push(doing)
+      await showActivity($, doing)
+    }
+
+    const ran = await next(e).finally(() => {
+      if (doing === null) return
+      const at = underway.indexOf(doing)
+      if (at >= 0) underway.splice(at, 1)
+      settleActivity($)
+    })
 
     const at = await $.clock.now()
     const agentId = e.agentId
@@ -687,6 +754,8 @@ export const register: Register = on => {
     })
 
     if (agentId === undefined) {
+      underway.length = 0
+      await showActivity($, null)
       await measure($)
 
       const turn = whole(await read($, stats))
@@ -806,15 +875,23 @@ export const register: Register = on => {
     ]
     // Other Claude sessions in this folder; pressing it opens the /desk pane, which lists them, and pressing again closes it
     const others = (await read($, peers)).filter(p => !p.self)
-    const waiting = others.some(p => p.status === 'waiting')
+    const waiting = others.filter(p => p.status === 'waiting').length
     const isOpen = await read($, isDeskOpen)
     const arrow = isOpen ? '▾ desk' : '▸ desk'
-    const peerText = others.length === 0 ? arrow : `${others.length} other${waiting ? ' (waiting)' : ''} ${arrow}`
+    const peerText = others.length === 0 ? arrow : `${others.length} other${waiting > 0 ? `, ${waiting} waiting for you` : ''} ${arrow}`
     const toggleDesk = (): void => {
       const toggled = isOpen ? closeDesk($) : openDesk($).then(() => measure($))
       void toggled.catch(err => $.ui.log(`terminal-desk ${isOpen ? 'close' : 'open'}: ${String(err)}`, { to: 'debug' }))
     }
-    let room = e.props.bodyColumns - 16 - peerText.length
+    // The turn's own work, moving only while it runs; anything else keeps the plain dot.
+    const doing = e.props.isWorking ? await read($, activity) : null
+    const state = !e.props.isWorking ? '○ ready    ' : doing === null ? '● working  ' : ` ${doing}  `
+    const stateColor = e.props.isWorking ? GREEN : AMBER
+    const { Client } = e.surface === 'terminal' || e.surface === 'desktop' ? $.ui.resolve(e) : { Client: undefined }
+    const spinner = (kind: Activity, width: number, color: string) => Client === undefined || !e.props.isWorking
+      ? <Text color={color}>{'◉'.padEnd(width)}</Text>
+      : <Client key={`doing-${kind}`} module="./spinner.tsx" width={width} height={1} props={{ kind, color }} />
+    let room = e.props.bodyColumns - 5 - (doing === null ? 0 : 4) - state.length - (waiting > 0 ? 2 : 0) - peerText.length
     const has = new Set(figures.filter(one => (room -= one.width) >= 0).map(one => one.key))
     const figure = (key: string, label: string, value: string, color: string) => (
       <Box key={`q-${key}`} flexDirection="row" marginLeft={3}>
@@ -828,10 +905,11 @@ export const register: Register = on => {
         {below}
         <Box flexDirection="row" overflow="hidden" justifyContent="space-between" borderStyle="round" borderColor={AMBER} backgroundColor="#1a140d" paddingX={1}>
           <Box flexDirection="row">
-            <Text color={e.props.isWorking ? GREEN : AMBER} dimColor={!e.props.isWorking}>
-              {e.props.isWorking ? '● working  ' : '○ ready    '}
-            </Text>
+            {doing !== null && spinner(doing, 4, stateColor)}
+            <Text color={stateColor} dimColor={!e.props.isWorking}>{state}</Text>
             <Box key="q-peers" flexDirection="row">
+              {waiting > 0 && spinner('waiting', 1, AMBER)}
+              {waiting > 0 && <Text> </Text>}
               <Button key="open-desk" label={peerText} plain hotkey="d" onPress={toggleDesk} hover={{ bold: true }} bold={isOpen} dimColor={others.length === 0 && !isOpen} />
             </Box>
           </Box>

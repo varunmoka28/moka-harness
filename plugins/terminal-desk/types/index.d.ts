@@ -66,12 +66,15 @@ export type Stats = {
   tickError: string
 }
 
+// What the bar's spinner shows while a turn runs
+export type Activity = 'reading' | 'writing' | 'testing' | 'waiting'
+
 // Another Claude session on this machine, from Claude Code's session registry plus the session-peers note;
 // `folder` is the last path segment of its working directory when that is not this session's root
 export type PeerRow = { id: string; label: string; status: 'working' | 'waiting' | 'done'; tab?: string; via: string[]; folder?: string; self: boolean; tokens: number | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    'terminal-desk': { stats: Stats; isHidden: boolean; isDeskOpen: boolean; peers: PeerRow[]; drafts: Draft[] }
+    'terminal-desk': { stats: Stats; isHidden: boolean; isDeskOpen: boolean; peers: PeerRow[]; drafts: Draft[]; activity: Activity | null }
   }
 }

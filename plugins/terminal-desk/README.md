@@ -35,6 +35,8 @@ Nothing, unless you run `/desk check on`. With the check on, after each turn tha
 
 The bar has three parts. On the left: whether Claude is working and how many other sessions are open on the machine (press `d` or click it to open `/desk`). In the centre: a 0 to 100 bar of context used. On the right: tokens read and written so far, counted per request and including subagents, then cost, then how long the prompt cache stays warm.
 
+While a turn runs, the left side shows a small moving spinner for reading files, writing files and running tests, and a plain `● working` for anything else. Claude Code hides the bar in a session that is asking you something, so that shows in your other sessions instead: `1 waiting for you` next to the session count, blinking while that session works and still when it is idle. The spinner frames come from [CLI kit](https://github.com/benjilx/cli-kit) by Ben Gordon (MIT).
+
 On a narrow terminal the bar drops tokens first, then cache, instead of wrapping.
 
 When you switch to a subagent's transcript, the bar switches to that subagent's status, run time, tool calls, tokens and model.
@@ -85,7 +87,7 @@ The Left undone panel's scanning is local and free. Its second-model check is of
 
 ## Before you install
 
-Mods are not sandboxed. This one reads context usage, tool call names and subagent activity, adds text to the system prompt, and registers a tool. It reads the text Claude writes into files to look for unfinished-work markers. The whole mod is one file, [`hooks/register.tsx`](./hooks/register.tsx), so you can check that for yourself.
+Mods are not sandboxed. This one reads context usage, tool call names and subagent activity, adds text to the system prompt, and registers a tool. It reads the text Claude writes into files to look for unfinished-work markers. The whole mod is two files, [`hooks/register.tsx`](./hooks/register.tsx) and the spinner in [`hooks/spinner.tsx`](./hooks/spinner.tsx), so you can check that for yourself.
 
 ## License
 
